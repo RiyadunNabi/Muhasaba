@@ -52,4 +52,7 @@ env.json
 .env
 .env.*
 !.env.example
+android/key.properties
+*.jks
+*.keystore
 
