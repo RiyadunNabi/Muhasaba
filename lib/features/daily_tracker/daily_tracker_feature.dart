@@ -1,0 +1,48 @@
+import 'package:go_router/go_router.dart';
+import 'package:life_tracker/core/feature/app_feature.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/screens/daily_tracker_screen.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/screens/templates_screen.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/widgets/templates_sheets.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Daily card planner feature module (M2).
+class DailyTrackerFeature extends AppFeature {
+  const DailyTrackerFeature();
+
+  static const path = '/today';
+
+  @override
+  String get id => 'daily_tracker';
+
+  @override
+  FeatureNavItem get navItem => const FeatureNavItem(
+    label: 'Today',
+    icon: Icons.today_outlined,
+    selectedIcon: Icons.today,
+    path: path,
+  );
+
+  @override
+  FeatureSettingsEntry get settingsEntry => const FeatureSettingsEntry(
+    title: 'Card templates',
+    subtitle: 'Reusable cards for quick daily planning',
+    icon: Icons.bookmarks_outlined,
+    path: templatesRoutePath,
+  );
+
+  @override
+  List<RouteBase> get shellRoutes => [
+    GoRoute(
+      path: path,
+      builder: (context, state) => const DailyTrackerScreen(),
+    ),
+  ];
+
+  @override
+  List<RouteBase> get routes => [
+    GoRoute(
+      path: templatesRoutePath,
+      builder: (context, state) => const TemplatesScreen(),
+    ),
+  ];
+}

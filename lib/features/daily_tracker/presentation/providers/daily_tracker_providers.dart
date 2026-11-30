@@ -1,0 +1,332 @@
+import 'dart:async';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:life_tracker/core/errors/error_mapper.dart';
+import 'package:life_tracker/core/network/auth_session.dart';
+import 'package:life_tracker/core/network/supabase_provider.dart';
+import 'package:life_tracker/features/daily_tracker/data/supabase_card_template_repository.dart';
+import 'package:life_tracker/features/daily_tracker/data/supabase_daily_card_repository.dart';
+import 'package:life_tracker/features/daily_tracker/domain/card_template.dart';
+import 'package:life_tracker/features/daily_tracker/domain/card_template_repository.dart';
+import 'package:life_tracker/features/daily_tracker/domain/daily_card_repository.dart';
+import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cases.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/day_views/day_view.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/day_views/list_view/list_day_view.dart';
+import 'package:life_tracker/shared/data/cards_revision_provider.dart';
+import 'package:life_tracker/shared/domain/day_card.dart';
+
+/// Active [DailyCardRepository]. Override in tests with a fake.
+final dailyCardRepositoryProvider = Provider<DailyCardRepository>((ref) {
+  return SupabaseDailyCardRepository(ref.watch(supabaseClientProvider));
+});
+
+/// Active [CardTemplateRepository]. Override in tests with a fake.
+final cardTemplateRepositoryProvider = Provider<CardTemplateRepository>((ref) {
+  return SupabaseCardTemplateRepository(ref.watch(supabaseClientProvider));
+});
+
+/// Registered day view implementations. Add future views (e.g. SpiralClockView)
+/// here without touching card data or backend logic.
+final dayViewsProvider = Provider<List<DayView>>(
+  (ref) => const [ListDayView()],
+);
+
+/// Currently selected calendar day on the Daily Tracker screen.
+class SelectedDateNotifier extends Notifier<DateTime> {
+  @override
+  DateTime build() => dateOnly(DateTime.now());
+
+  void setDate(DateTime date) => state = dateOnly(date);
+
+  void goToToday() => state = dateOnly(DateTime.now());
+
+  void previousDay() =>
+      state = DateTime(state.year, state.month, state.day - 1);
+
+  void nextDay() => state = DateTime(state.year, state.month, state.day + 1);
+}
+
+final selectedDateProvider = NotifierProvider<SelectedDateNotifier, DateTime>(
+  SelectedDateNotifier.new,
+);
+
+/// Persisted `profiles.preferred_day_view` id (default `'list'`).
+class PreferredDayViewNotifier extends Notifier<String> {
+  @override
+  String build() {
+    final userId = ref.watch(currentAuthUserProvider.select((u) => u?.id));
+    final configured = ref.watch(isSupabaseConfiguredProvider);
+    if (userId != null && configured) {
+      // Load persisted preference asynchronously without blocking initial render.
+      unawaited(
+        Future<void>(() async {
+          try {
+            final row = await ref
+                .read(supabaseClientProvider)
+                .from('profiles')
+                .select('preferred_day_view')
+                .eq('id', userId)
+                .maybeSingle();
+            final saved = row?['preferred_day_view'] as String?;
+            if (ref.mounted && saved != null && saved.isNotEmpty) {
+              state = saved;
+            }
+          } catch (_) {
+            // Non-critical: fall back to default view.
+          }
+        }),
+      );
+    }
+    return 'list';
+  }
+
+  Future<void> setPreferredView(String viewId) async {
+    state = viewId;
+    final userId = ref.read(currentAuthUserProvider)?.id;
+    if (userId == null || !ref.read(isSupabaseConfiguredProvider)) return;
+    try {
+      await ref
+          .read(supabaseClientProvider)
+          .from('profiles')
+          .update({'preferred_day_view': viewId})
+          .eq('id', userId);
+    } catch (_) {
+      // Preference already updated in memory; ignore transient save errors.
+    }
+  }
+}
+
+final preferredDayViewProvider =
+    NotifierProvider<PreferredDayViewNotifier, String>(
+      PreferredDayViewNotifier.new,
+    );
+
+/// Resolves the active [DayView] widget implementation for the user's setting.
+final activeDayViewProvider = Provider<DayView>((ref) {
+  final views = ref.watch(dayViewsProvider);
+  final preferredId = ref.watch(preferredDayViewProvider);
+  return views.firstWhere(
+    (v) => v.id == preferredId,
+    orElse: () => views.first,
+  );
+});
+
+/// Cards for [selectedDateProvider], kept in sync with Supabase.
+class DailyCardsController extends AsyncNotifier<List<DayCard>> {
+  int _lastSelfRevision = -1;
+
+  void _notifyCardsChanged() {
+    ref.read(cardsRevisionProvider.notifier).bump();
+    _lastSelfRevision = ref.read(cardsRevisionProvider);
+  }
+
+  @override
+  Future<List<DayCard>> build() async {
+    final userId = ref.watch(currentAuthUserProvider.select((u) => u?.id));
+    if (userId == null) return const [];
+    final date = ref.watch(selectedDateProvider);
+
+    // Reload if another feature (e.g. Prayer card generator) mutated cards.
+    ref.listen<int>(cardsRevisionProvider, (_, next) {
+      if (next != _lastSelfRevision) {
+        ref.invalidateSelf();
+      }
+    });
+
+    return ref.watch(dailyCardRepositoryProvider).fetchCardsForDate(date);
+  }
+
+  Future<void> refresh() async {
+    final date = ref.read(selectedDateProvider);
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(
+      () => ref.read(dailyCardRepositoryProvider).fetchCardsForDate(date),
+    );
+  }
+
+  Future<DayCard> createCard(CardDraft draft) async {
+    try {
+      final created = await CreateCard(ref.read(dailyCardRepositoryProvider))(
+        draft,
+      );
+      final currentDate = ref.read(selectedDateProvider);
+      if (dateOnly(created.cardDate) == currentDate) {
+        final existing = state.value ?? const <DayCard>[];
+        state = AsyncData(sortCardsChronologically([...existing, created]));
+      }
+      _notifyCardsChanged();
+      return created;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<DayCard> updateCard(DayCard card) async {
+    try {
+      final updated = await UpdateCard(ref.read(dailyCardRepositoryProvider))(
+        card,
+      );
+      final existing = state.value ?? const <DayCard>[];
+      final currentDate = ref.read(selectedDateProvider);
+      final next = [
+        for (final c in existing)
+          if (c.id != updated.id)
+            c
+          else if (dateOnly(updated.cardDate) == currentDate)
+            updated,
+      ];
+      state = AsyncData(sortCardsChronologically(next));
+      _notifyCardsChanged();
+      return updated;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<void> setStatus(String cardId, CardStatus status) async {
+    final existing = state.value ?? const <DayCard>[];
+    try {
+      final updated = await ref
+          .read(dailyCardRepositoryProvider)
+          .updateStatus(cardId, status);
+      state = AsyncData(
+        sortCardsChronologically([
+          for (final c in existing) c.id == updated.id ? updated : c,
+        ]),
+      );
+      _notifyCardsChanged();
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<DayCard> duplicateCard(DayCard card) async {
+    final existing = state.value ?? const <DayCard>[];
+    try {
+      final copy = await DuplicateCard(ref.read(dailyCardRepositoryProvider))(
+        card,
+      );
+      state = AsyncData(sortCardsChronologically([...existing, copy]));
+      _notifyCardsChanged();
+      return copy;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<int> copyPreviousDayPlan() async {
+    final existing = state.value ?? const <DayCard>[];
+    final targetDate = ref.read(selectedDateProvider);
+    try {
+      final created = await CopyPreviousDayPlan(
+        ref.read(dailyCardRepositoryProvider),
+      )(targetDate);
+      if (created.isNotEmpty) {
+        state = AsyncData(sortCardsChronologically([...existing, ...created]));
+        _notifyCardsChanged();
+      }
+      return created.length;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<int> addFromTemplates(List<CardTemplate> templates) async {
+    final existing = state.value ?? const <DayCard>[];
+    final targetDate = ref.read(selectedDateProvider);
+    try {
+      final created = await AddCardsFromTemplates(
+        ref.read(dailyCardRepositoryProvider),
+      )(templates, targetDate: targetDate);
+      if (created.isNotEmpty) {
+        state = AsyncData(sortCardsChronologically([...existing, ...created]));
+        _notifyCardsChanged();
+      }
+      return created.length;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<void> deleteCard(String cardId) async {
+    final existing = state.value ?? const <DayCard>[];
+    try {
+      await ref.read(dailyCardRepositoryProvider).deleteCard(cardId);
+      state = AsyncData([
+        for (final c in existing)
+          if (c.id != cardId) c,
+      ]);
+      _notifyCardsChanged();
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+}
+
+final dailyCardsControllerProvider =
+    AsyncNotifierProvider<DailyCardsController, List<DayCard>>(
+      DailyCardsController.new,
+    );
+
+/// User's reusable card templates (`muhasaba.card_templates`).
+class CardTemplatesController extends AsyncNotifier<List<CardTemplate>> {
+  @override
+  Future<List<CardTemplate>> build() async {
+    final userId = ref.watch(currentAuthUserProvider.select((u) => u?.id));
+    if (userId == null) return const [];
+    return ref.watch(cardTemplateRepositoryProvider).fetchTemplates();
+  }
+
+  Future<void> refresh() async {
+    state = const AsyncLoading();
+    state = await AsyncValue.guard(
+      () => ref.read(cardTemplateRepositoryProvider).fetchTemplates(),
+    );
+  }
+
+  Future<CardTemplate> createTemplate(CardTemplateDraft draft) async {
+    final existing = state.value ?? const <CardTemplate>[];
+    try {
+      final created = await CreateCardTemplate(
+        ref.read(cardTemplateRepositoryProvider),
+      )(draft);
+      state = AsyncData([...existing, created]);
+      return created;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<CardTemplate> updateTemplate(CardTemplate template) async {
+    final existing = state.value ?? const <CardTemplate>[];
+    try {
+      final updated = await UpdateCardTemplate(
+        ref.read(cardTemplateRepositoryProvider),
+      )(template);
+      state = AsyncData([
+        for (final t in existing) t.id == updated.id ? updated : t,
+      ]);
+      return updated;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<void> deleteTemplate(String id) async {
+    final existing = state.value ?? const <CardTemplate>[];
+    try {
+      await ref.read(cardTemplateRepositoryProvider).deleteTemplate(id);
+      state = AsyncData([
+        for (final t in existing)
+          if (t.id != id) t,
+      ]);
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+}
+
+final cardTemplatesControllerProvider =
+    AsyncNotifierProvider<CardTemplatesController, List<CardTemplate>>(
+      CardTemplatesController.new,
+    );
