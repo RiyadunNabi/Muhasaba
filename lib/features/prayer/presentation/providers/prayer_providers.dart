@@ -2,8 +2,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:life_tracker/core/errors/error_mapper.dart';
 import 'package:life_tracker/core/network/auth_session.dart';
 import 'package:life_tracker/core/network/supabase_provider.dart';
+import 'package:life_tracker/features/prayer/data/geolocator_location_service.dart';
 import 'package:life_tracker/features/prayer/data/supabase_prayer_repository.dart';
-import 'package:life_tracker/features/prayer/domain/manual_prayer_time_provider.dart';
+import 'package:life_tracker/features/prayer/domain/auto_prayer_time_provider.dart';
+import 'package:life_tracker/features/prayer/domain/location_service.dart';
 import 'package:life_tracker/features/prayer/domain/prayer_repository.dart';
 import 'package:life_tracker/features/prayer/domain/prayer_settings.dart';
 import 'package:life_tracker/features/prayer/domain/prayer_stats.dart';
@@ -17,12 +19,17 @@ final prayerRepositoryProvider = Provider<PrayerRepository>((ref) {
   return SupabasePrayerRepository(ref.watch(supabaseClientProvider));
 });
 
+/// Device GPS location service. Override in tests with a fake.
+final locationServiceProvider = Provider<LocationService>(
+  (ref) => const GeolocatorLocationService(),
+);
+
 /// Pluggable [PrayerTimeProvider] (spec §4.3).
 ///
-/// Swap `ManualPrayerTimeProvider` for `AutoPrayerTimeProvider` here in a
-/// future update without touching any caller.
+/// Automatically uses [AutoPrayerTimeProvider] when `prayer_settings.mode == 'auto'`
+/// or manual times when `mode == 'manual'`.
 final prayerTimeProviderProvider = Provider<PrayerTimeProvider>((ref) {
-  return ManualPrayerTimeProvider(ref.watch(prayerRepositoryProvider));
+  return ConfigurablePrayerTimeProvider(ref.watch(prayerRepositoryProvider));
 });
 
 /// User's prayer time configuration (`muhasaba.prayer_settings`).
@@ -59,7 +66,26 @@ final prayerSettingsControllerProvider =
       PrayerSettingsController.new,
     );
 
-/// Computes [PrayerStats] over the last 90 days directly from `muhasaba.cards`.
+/// Today's resolved prayer schedule (auto-calculated or manual depending on
+/// saved settings), used to display times on the Prayer tab.
+final todayPrayerScheduleProvider = Provider<DailyPrayerTimes?>((ref) {
+  final settings = ref.watch(prayerSettingsControllerProvider).value;
+  if (settings == null) return null;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  if (settings.mode == 'auto' &&
+      settings.latitude != null &&
+      settings.longitude != null) {
+    return AutoPrayerTimeProvider.fromSettings(settings, date: today);
+  }
+  return DailyPrayerTimes(
+    date: today,
+    times: settings.times,
+    defaultDurationMinutes: settings.defaultDurationMin,
+  );
+});
+
+/// Computes [PrayerStats] over the last 180 days directly from `muhasaba.cards`.
 final prayerStatsProvider = FutureProvider<PrayerStats>((ref) async {
   final userId = ref.watch(currentAuthUserProvider.select((u) => u?.id));
   final now = DateTime.now();

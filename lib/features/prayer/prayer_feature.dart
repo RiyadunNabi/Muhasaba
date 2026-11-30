@@ -24,7 +24,7 @@ class PrayerFeature extends AppFeature {
   @override
   FeatureSettingsEntry get settingsEntry => const FeatureSettingsEntry(
     title: 'Prayer times',
-    subtitle: 'Manual prayer schedule & card duration',
+    subtitle: 'Auto (location) or manual schedule & duration',
     icon: Icons.mosque_outlined,
     path: prayerSettingsRoutePath,
   );

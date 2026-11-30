@@ -20,6 +20,8 @@ class PrayerScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final statsAsync = ref.watch(prayerStatsProvider);
+    final settings = ref.watch(prayerSettingsControllerProvider).value;
+    final todaySchedule = ref.watch(todayPrayerScheduleProvider);
     final generatorState = ref.watch(prayerGeneratorControllerProvider);
 
     return Scaffold(
@@ -56,8 +58,12 @@ class PrayerScreen extends ConsumerWidget {
               children: [
                 _TodayPrayerCard(
                   stats: stats,
+                  schedule: todaySchedule,
+                  isAutoMode: settings?.mode == 'auto',
                   generating: generatorState.isLoading,
                   onGenerate: () => _generateToday(context, ref),
+                  onOpenSettings: () =>
+                      unawaited(context.push(prayerSettingsRoutePath)),
                 ),
                 const SizedBox(height: 12),
                 _PrayerSummaryGrid(stats: stats),
@@ -102,13 +108,19 @@ class PrayerScreen extends ConsumerWidget {
 class _TodayPrayerCard extends StatelessWidget {
   const _TodayPrayerCard({
     required this.stats,
+    required this.schedule,
+    required this.isAutoMode,
     required this.generating,
     required this.onGenerate,
+    required this.onOpenSettings,
   });
 
   final PrayerStats stats;
+  final DailyPrayerTimes? schedule;
+  final bool isAutoMode;
   final bool generating;
   final VoidCallback onGenerate;
+  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -157,6 +169,15 @@ class _TodayPrayerCard extends StatelessWidget {
                     ],
                   ),
                 ),
+                ActionChip(
+                  avatar: Icon(
+                    isAutoMode ? Icons.my_location_rounded : Icons.tune_rounded,
+                    size: 15,
+                  ),
+                  label: Text(isAutoMode ? 'Auto' : 'Manual'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onOpenSettings,
+                ),
               ],
             ),
             const SizedBox(height: 14),
@@ -167,6 +188,7 @@ class _TodayPrayerCard extends StatelessWidget {
                   _PrayerPill(
                     prayer: prayer,
                     status: stats.todayStatusByPrayer[prayer],
+                    time: schedule?.times[prayer],
                   ),
               ],
             ),
@@ -194,10 +216,11 @@ class _TodayPrayerCard extends StatelessWidget {
 }
 
 class _PrayerPill extends StatelessWidget {
-  const _PrayerPill({required this.prayer, required this.status});
+  const _PrayerPill({required this.prayer, required this.status, this.time});
 
   final PrayerName prayer;
   final CardStatus? status;
+  final ClockTime? time;
 
   @override
   Widget build(BuildContext context) {
@@ -222,6 +245,16 @@ class _PrayerPill extends StatelessWidget {
             color: status == null ? theme.colorScheme.onSurfaceVariant : null,
           ),
         ),
+        if (time != null) ...[
+          const SizedBox(height: 2),
+          Text(
+            time!.toDisplayString(),
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontSize: 10,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ],
     );
   }

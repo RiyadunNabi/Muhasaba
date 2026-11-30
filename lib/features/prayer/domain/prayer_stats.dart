@@ -325,6 +325,20 @@ class SavePrayerSettings {
         'Prayer duration must be between 1 and 240 minutes.',
       );
     }
+    if (settings.mode == 'auto') {
+      final lat = settings.latitude;
+      final lng = settings.longitude;
+      if (lat == null || lng == null) {
+        throw const ValidationFailure(
+          'Please set your location (GPS, city preset, or coordinates) for Auto mode.',
+        );
+      }
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        throw const ValidationFailure(
+          'Latitude must be between -90 and 90, and longitude between -180 and 180.',
+        );
+      }
+    }
     return _repo.saveSettings(settings);
   }
 }
