@@ -8,6 +8,7 @@ import 'package:life_tracker/features/prayer/domain/prayer_stats.dart';
 import 'package:life_tracker/features/prayer/domain/prayer_time_provider.dart';
 import 'package:life_tracker/features/prayer/presentation/providers/prayer_providers.dart';
 import 'package:life_tracker/features/prayer/presentation/screens/prayer_settings_screen.dart';
+import 'package:life_tracker/features/prayer/presentation/widgets/schedule_prayers_sheet.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
 import 'package:life_tracker/shared/domain/day_card.dart';
 import 'package:life_tracker/shared/widgets/async_state_view.dart';
@@ -61,7 +62,13 @@ class PrayerScreen extends ConsumerWidget {
                   schedule: todaySchedule,
                   isAutoMode: settings?.mode == 'auto',
                   generating: generatorState.isLoading,
-                  onGenerate: () => _generateToday(context, ref),
+                  onScheduleAll: () => _openScheduleSheet(context, ref, stats),
+                  onSchedulePrayer: (prayer) => _openScheduleSheet(
+                    context,
+                    ref,
+                    stats,
+                    focusPrayer: prayer,
+                  ),
                   onOpenSettings: () =>
                       unawaited(context.push(prayerSettingsRoutePath)),
                 ),
@@ -79,17 +86,38 @@ class PrayerScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _generateToday(BuildContext context, WidgetRef ref) async {
+  Future<void> _openScheduleSheet(
+    BuildContext context,
+    WidgetRef ref,
+    PrayerStats stats, {
+    PrayerName? focusPrayer,
+  }) async {
     try {
+      final settings = await ref.read(prayerSettingsControllerProvider.future);
+      if (!context.mounted) return;
+      final schedule = resolveDailyPrayerSchedule(settings, DateTime.now());
+
+      final result = await showSchedulePrayersSheet(
+        context,
+        schedule: schedule,
+        settings: settings,
+        stats: stats,
+        focusPrayer: focusPrayer,
+      );
+      if (result == null || result.slots.isEmpty || !context.mounted) return;
+
       final created = await ref
           .read(prayerGeneratorControllerProvider.notifier)
-          .generateTodayCards();
+          .scheduleTodayCards(
+            slots: result.slots,
+            rememberPreferredTimes: result.rememberPreferredTimes,
+          );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
               created == 0
-                  ? 'All 5 prayer cards already exist for today.'
+                  ? 'Selected prayer cards already exist for today.'
                   : 'Added $created prayer ${created == 1 ? 'card' : 'cards'} to Today.',
             ),
           ),
@@ -111,7 +139,8 @@ class _TodayPrayerCard extends StatelessWidget {
     required this.schedule,
     required this.isAutoMode,
     required this.generating,
-    required this.onGenerate,
+    required this.onScheduleAll,
+    required this.onSchedulePrayer,
     required this.onOpenSettings,
   });
 
@@ -119,7 +148,8 @@ class _TodayPrayerCard extends StatelessWidget {
   final DailyPrayerTimes? schedule;
   final bool isAutoMode;
   final bool generating;
-  final VoidCallback onGenerate;
+  final VoidCallback onScheduleAll;
+  final ValueChanged<PrayerName> onSchedulePrayer;
   final VoidCallback onOpenSettings;
 
   @override
@@ -127,6 +157,12 @@ class _TodayPrayerCard extends StatelessWidget {
     final theme = Theme.of(context);
     final allDone = stats.completedAllFiveToday;
     final doneCount = stats.todayCompletedCount;
+    final allScheduled = stats.allFiveScheduledToday;
+    final sunrise = schedule?.sunrise;
+    final dateLabel = DateFormat('EEEE, MMM d').format(stats.today);
+    final subtitle = sunrise != null
+        ? '$dateLabel • Sunrise ${sunrise.to12HourString()}'
+        : dateLabel;
 
     return Card(
       child: Padding(
@@ -161,7 +197,7 @@ class _TodayPrayerCard extends StatelessWidget {
                         style: theme.textTheme.titleMedium,
                       ),
                       Text(
-                        DateFormat('EEEE, MMM d').format(stats.today),
+                        subtitle,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -181,33 +217,64 @@ class _TodayPrayerCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 14),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                for (final prayer in PrayerName.values)
-                  _PrayerPill(
-                    prayer: prayer,
-                    status: stats.todayStatusByPrayer[prayer],
-                    time: schedule?.times[prayer],
+            Container(
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerLowest,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: theme.colorScheme.outlineVariant.withValues(
+                    alpha: 0.5,
                   ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: generating ? null : onGenerate,
-              icon: generating
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.auto_awesome_outlined),
-              label: Text(
-                generating
-                    ? 'Generating prayer cards…'
-                    : "Generate today's prayer cards",
+                ),
+              ),
+              child: Column(
+                children: [
+                  for (var i = 0; i < PrayerName.values.length; i++) ...[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        indent: 12,
+                        endIndent: 12,
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.4,
+                        ),
+                      ),
+                    _PrayerScheduleRow(
+                      prayer: PrayerName.values[i],
+                      status: stats.todayStatusByPrayer[PrayerName.values[i]],
+                      todayCard: stats.todayCardByPrayer[PrayerName.values[i]],
+                      window: schedule?.windowFor(PrayerName.values[i]),
+                      onSchedule: generating
+                          ? null
+                          : () => onSchedulePrayer(PrayerName.values[i]),
+                    ),
+                  ],
+                ],
               ),
             ),
+            const SizedBox(height: 14),
+            if (allScheduled)
+              FilledButton.tonalIcon(
+                onPressed: null,
+                icon: const Icon(Icons.check_circle_outline_rounded),
+                label: const Text('All 5 prayers scheduled for today'),
+              )
+            else
+              FilledButton.icon(
+                onPressed: generating ? null : onScheduleAll,
+                icon: generating
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.event_available_outlined),
+                label: Text(
+                  generating
+                      ? 'Scheduling prayer cards…'
+                      : "Schedule today's prayers",
+                ),
+              ),
           ],
         ),
       ),
@@ -215,12 +282,30 @@ class _TodayPrayerCard extends StatelessWidget {
   }
 }
 
-class _PrayerPill extends StatelessWidget {
-  const _PrayerPill({required this.prayer, required this.status, this.time});
+class _PrayerScheduleRow extends StatelessWidget {
+  const _PrayerScheduleRow({
+    required this.prayer,
+    required this.status,
+    required this.todayCard,
+    required this.window,
+    required this.onSchedule,
+  });
 
   final PrayerName prayer;
   final CardStatus? status;
-  final ClockTime? time;
+  final DayCard? todayCard;
+  final PrayerWindow? window;
+  final VoidCallback? onSchedule;
+
+  String _formatPerformSlot(DayCard card) {
+    final s = card.startTime;
+    final e = card.endTime;
+    if (s != null && e != null) {
+      return '${s.to12HourString()} – ${e.to12HourString()}';
+    }
+    if (s != null) return s.to12HourString();
+    return 'Scheduled';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -235,27 +320,94 @@ class _PrayerPill extends StatelessWidget {
       null => (Icons.remove_circle_outline, theme.colorScheme.outline),
     };
 
-    return Column(
-      children: [
-        Icon(icon, color: color, size: 22),
-        const SizedBox(height: 4),
-        Text(
-          prayer.displayName,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: status == null ? theme.colorScheme.onSurfaceVariant : null,
-          ),
-        ),
-        if (time != null) ...[
-          const SizedBox(height: 2),
-          Text(
-            time!.toDisplayString(),
-            style: theme.textTheme.labelSmall?.copyWith(
-              fontSize: 10,
-              color: theme.colorScheme.onSurfaceVariant,
+    return InkWell(
+      onTap: todayCard == null ? onSchedule : null,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    prayer.displayName,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: status == null
+                          ? theme.colorScheme.onSurface
+                          : null,
+                    ),
+                  ),
+                  if (window != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      window!.format12Hour(),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
-        ],
-      ],
+            const SizedBox(width: 8),
+            if (todayCard != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.schedule_outlined, size: 12, color: color),
+                    const SizedBox(width: 4),
+                    Text(
+                      _formatPerformSlot(todayCard!),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: color,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.add_rounded,
+                      size: 14,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 2),
+                    Text(
+                      'Pick time',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -497,7 +649,7 @@ class _PerPrayerRateCard extends StatelessWidget {
             const SizedBox(height: 12),
             if (stats.trackedDaysCount == 0)
               Text(
-                'Generate prayer cards and tick them off in Today to start '
+                'Schedule prayer cards and tick them off in Today to start '
                 'building your stats.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,

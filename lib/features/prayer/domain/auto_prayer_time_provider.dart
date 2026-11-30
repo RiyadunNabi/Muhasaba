@@ -38,7 +38,7 @@ class AutoPrayerTimeProvider implements PrayerTimeProvider {
       );
     }
     final config = PrayerCalcConfig.parse(settings.calcMethod);
-    final calculated = PrayerTimeCalculator.calculate(
+    final calculated = PrayerTimeCalculator.calculateSchedule(
       date: date,
       latitude: lat,
       longitude: lng,
@@ -47,7 +47,9 @@ class AutoPrayerTimeProvider implements PrayerTimeProvider {
     );
     return DailyPrayerTimes(
       date: DateTime(date.year, date.month, date.day),
-      times: calculated,
+      times: calculated.times,
+      windows: calculated.windows,
+      sunrise: calculated.sunrise,
       defaultDurationMinutes: settings.defaultDurationMin,
     );
   }

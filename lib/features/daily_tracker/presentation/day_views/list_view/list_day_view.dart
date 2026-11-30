@@ -94,6 +94,32 @@ String _formatGapDuration(int mins) {
   return '${m}m';
 }
 
+/// Splits an optional card [rawNote] into an extracted prayer waqt window
+/// (from a line starting with `Waqt:`) and any remaining user notes.
+({String? waqtWindow, String? extraNote}) parseCardNote(String? rawNote) {
+  if (rawNote == null || rawNote.trim().isEmpty) {
+    return (waqtWindow: null, extraNote: null);
+  }
+  String? waqtWindow;
+  final remaining = <String>[];
+  for (final rawLine in rawNote.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty) continue;
+    if (waqtWindow == null && line.toLowerCase().startsWith('waqt:')) {
+      final value = line.substring(5).trim();
+      if (value.isNotEmpty) {
+        waqtWindow = value;
+        continue;
+      }
+    }
+    remaining.add(line);
+  }
+  return (
+    waqtWindow: waqtWindow,
+    extraNote: remaining.isEmpty ? null : remaining.join('\n'),
+  );
+}
+
 /// Chronological list / timeline day view (v1 default: `'list'`) with
 /// proportional shaded time-gap blocks between cards.
 class ListDayView implements DayView {
@@ -342,6 +368,7 @@ class _DayCardTile extends StatelessWidget {
     final isSkipped = card.status == CardStatus.skipped;
     final timeRange = _formatTimeRange();
     final duration = _formatDuration();
+    final parsedNote = parseCardNote(card.note);
 
     return Card(
       margin: EdgeInsets.zero,
@@ -480,11 +507,53 @@ class _DayCardTile extends StatelessWidget {
                                     ),
                                 ],
                               ),
-                              if (card.note != null &&
-                                  card.note!.isNotEmpty) ...[
+                              if (parsedNote.waqtWindow != null) ...[
+                                const SizedBox(height: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: theme
+                                        .colorScheme
+                                        .surfaceContainerHighest
+                                        .withValues(alpha: 0.55),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: accent.withValues(alpha: 0.35),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.mosque_outlined,
+                                        size: 13,
+                                        color: accent,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          'Waqt: ${parsedNote.waqtWindow}',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: theme.textTheme.labelSmall
+                                              ?.copyWith(
+                                                color: theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                                fontWeight: FontWeight.w500,
+                                              ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              if (parsedNote.extraNote != null) ...[
                                 const SizedBox(height: 6),
                                 Text(
-                                  card.note!,
+                                  parsedNote.extraNote!,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.bodySmall?.copyWith(

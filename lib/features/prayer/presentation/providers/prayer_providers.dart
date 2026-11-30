@@ -66,23 +66,31 @@ final prayerSettingsControllerProvider =
       PrayerSettingsController.new,
     );
 
+/// Resolves the prayer schedule (auto-calculated or manual) for [date] from
+/// [settings].
+DailyPrayerTimes resolveDailyPrayerSchedule(
+  PrayerSettings settings,
+  DateTime date,
+) {
+  final day = DateTime(date.year, date.month, date.day);
+  if (settings.mode == 'auto' &&
+      settings.latitude != null &&
+      settings.longitude != null) {
+    return AutoPrayerTimeProvider.fromSettings(settings, date: day);
+  }
+  return DailyPrayerTimes(
+    date: day,
+    times: settings.times,
+    defaultDurationMinutes: settings.defaultDurationMin,
+  );
+}
+
 /// Today's resolved prayer schedule (auto-calculated or manual depending on
 /// saved settings), used to display times on the Prayer tab.
 final todayPrayerScheduleProvider = Provider<DailyPrayerTimes?>((ref) {
   final settings = ref.watch(prayerSettingsControllerProvider).value;
   if (settings == null) return null;
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  if (settings.mode == 'auto' &&
-      settings.latitude != null &&
-      settings.longitude != null) {
-    return AutoPrayerTimeProvider.fromSettings(settings, date: today);
-  }
-  return DailyPrayerTimes(
-    date: today,
-    times: settings.times,
-    defaultDurationMinutes: settings.defaultDurationMin,
-  );
+  return resolveDailyPrayerSchedule(settings, DateTime.now());
 });
 
 /// Computes [PrayerStats] over the last 180 days directly from `muhasaba.cards`.
@@ -122,7 +130,7 @@ final prayerStatsProvider = FutureProvider<PrayerStats>((ref) async {
   return computePrayerStats(cards: cards, lookup: lookup, today: today);
 });
 
-/// Action controller for generating today's 5 prayer cards.
+/// Action controller for generating or manually scheduling today's prayer cards.
 class PrayerGeneratorController extends AsyncNotifier<void> {
   @override
   Future<void> build() async {}
@@ -134,6 +142,45 @@ class PrayerGeneratorController extends AsyncNotifier<void> {
         ref.read(prayerRepositoryProvider),
         ref.read(prayerTimeProviderProvider),
       )(DateTime.now());
+      ref.invalidate(tagCatalogProvider);
+      ref.read(cardsRevisionProvider.notifier).bump();
+      state = const AsyncData(null);
+      return count;
+    } catch (e, st) {
+      final failure = mapErrorToFailure(e);
+      state = AsyncError(failure, st);
+      throw failure;
+    }
+  }
+
+  Future<int> scheduleTodayCards({
+    required List<PrayerSlotInput> slots,
+    bool rememberPreferredTimes = true,
+  }) async {
+    state = const AsyncLoading();
+    try {
+      final count = await SchedulePrayerCardsForDate(
+        ref.read(prayerRepositoryProvider),
+      )(date: DateTime.now(), slots: slots);
+
+      if (rememberPreferredTimes && slots.isNotEmpty) {
+        final current = ref.read(prayerSettingsControllerProvider).value;
+        if (current != null && current.mode == 'auto') {
+          final updatedTimes = Map<PrayerName, ClockTime>.from(current.times);
+          for (final slot in slots) {
+            updatedTimes[slot.prayer] = slot.performStart;
+          }
+          try {
+            await ref
+                .read(prayerSettingsControllerProvider.notifier)
+                .save(current.copyWith(times: updatedTimes));
+          } catch (_) {
+            // Card scheduling already succeeded; keep preferred-time save
+            // best-effort so we never discard the created cards.
+          }
+        }
+      }
+
       ref.invalidate(tagCatalogProvider);
       ref.read(cardsRevisionProvider.notifier).bump();
       state = const AsyncData(null);

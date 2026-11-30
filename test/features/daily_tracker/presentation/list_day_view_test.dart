@@ -167,4 +167,65 @@ void main() {
     expect(tappedStart, const ClockTime(hour: 16, minute: 30));
     expect(tappedEnd, const ClockTime(hour: 17, minute: 0));
   });
+
+  test('parseCardNote separates Waqt window from extra note lines', () {
+    final onlyWaqt = parseCardNote('Waqt: 11:48 AM – 3:35 PM');
+    expect(onlyWaqt.waqtWindow, '11:48 AM – 3:35 PM');
+    expect(onlyWaqt.extraNote, isNull);
+
+    final both = parseCardNote('Waqt: 11:48 AM – 3:35 PM\nPrayed in jamaah');
+    expect(both.waqtWindow, '11:48 AM – 3:35 PM');
+    expect(both.extraNote, 'Prayed in jamaah');
+
+    final regular = parseCardNote('Read Surah Kahf');
+    expect(regular.waqtWindow, isNull);
+    expect(regular.extraNote, 'Read Surah Kahf');
+  });
+
+  testWidgets('renders prayer performing time alongside Waqt window badge', (
+    tester,
+  ) async {
+    final cards = [
+      DayCard(
+        id: 'p-dhuhr',
+        tagId: 'dhuhr',
+        cardDate: day,
+        title: 'Dhuhr',
+        startTime: const ClockTime(hour: 13, minute: 15),
+        endTime: const ClockTime(hour: 13, minute: 35),
+        note: 'Waqt: 11:48 AM – 3:35 PM\nPrayed in jamaah',
+      ),
+    ];
+
+    final tags = TagTree(const [
+      Tag(id: 'prayer', name: 'Prayer', color: '#10B981'),
+      Tag(id: 'dhuhr', name: 'Dhuhr', parentId: 'prayer'),
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => const ListDayView().buildView(
+              context,
+              date: day,
+              cards: cards,
+              tagTree: tags,
+              onSetStatus: (_, _) {},
+              onEditCard: (_) {},
+              onDuplicateCard: (_) {},
+              onSaveAsTemplate: (_) {},
+              onDeleteCard: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dhuhr'), findsOneWidget);
+    expect(find.text('1:15 PM – 1:35 PM (20m)'), findsOneWidget);
+    expect(find.text('Waqt: 11:48 AM – 3:35 PM'), findsOneWidget);
+    expect(find.text('Prayed in jamaah'), findsOneWidget);
+  });
 }

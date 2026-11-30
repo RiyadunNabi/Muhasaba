@@ -111,6 +111,93 @@ void main() {
 
       expect(times.length, 5);
     });
+
+    test(
+      'calculateSchedule returns sunrise and all 5 start-to-end windows',
+      () {
+        final schedule = PrayerTimeCalculator.calculateSchedule(
+          date: DateTime(2026, 11, 30),
+          latitude: 23.8103,
+          longitude: 90.4125,
+          timezoneOffsetHours: 6.0,
+        );
+
+        final fajr = schedule.times[PrayerName.fajr]!;
+        final dhuhr = schedule.times[PrayerName.dhuhr]!;
+        final asr = schedule.times[PrayerName.asr]!;
+        final maghrib = schedule.times[PrayerName.maghrib]!;
+        final isha = schedule.times[PrayerName.isha]!;
+
+        // Sunrise for Dhaka on Nov 30 is ~6:24 AM, strictly between Fajr and Dhuhr.
+        expect(
+          schedule.sunrise.totalMinutes,
+          inInclusiveRange(6 * 60 + 20, 6 * 60 + 28),
+        );
+        expect(schedule.sunrise.totalMinutes, greaterThan(fajr.totalMinutes));
+        expect(schedule.sunrise.totalMinutes, lessThan(dhuhr.totalMinutes));
+
+        expect(
+          schedule.windows[PrayerName.fajr],
+          PrayerWindow(start: fajr, end: schedule.sunrise),
+        );
+        expect(
+          schedule.windows[PrayerName.dhuhr],
+          PrayerWindow(start: dhuhr, end: asr),
+        );
+        expect(
+          schedule.windows[PrayerName.asr],
+          PrayerWindow(start: asr, end: maghrib),
+        );
+        expect(
+          schedule.windows[PrayerName.maghrib],
+          PrayerWindow(start: maghrib, end: isha),
+        );
+        expect(
+          schedule.windows[PrayerName.isha],
+          PrayerWindow(start: isha, end: fajr),
+        );
+      },
+    );
+
+    test(
+      'PrayerWindow.contains handles daytime and overnight Isha windows',
+      () {
+        const dhuhrWindow = PrayerWindow(
+          start: ClockTime(hour: 11, minute: 48),
+          end: ClockTime(hour: 15, minute: 35),
+        );
+        expect(
+          dhuhrWindow.contains(const ClockTime(hour: 13, minute: 15)),
+          isTrue,
+        );
+        expect(
+          dhuhrWindow.contains(const ClockTime(hour: 11, minute: 48)),
+          isTrue,
+        );
+        expect(
+          dhuhrWindow.contains(const ClockTime(hour: 16, minute: 0)),
+          isFalse,
+        );
+        expect(dhuhrWindow.format12Hour(), '11:48 AM – 3:35 PM');
+
+        const ishaWindow = PrayerWindow(
+          start: ClockTime(hour: 18, minute: 30),
+          end: ClockTime(hour: 5, minute: 4),
+        );
+        expect(
+          ishaWindow.contains(const ClockTime(hour: 21, minute: 0)),
+          isTrue,
+        );
+        expect(
+          ishaWindow.contains(const ClockTime(hour: 2, minute: 0)),
+          isTrue,
+        );
+        expect(
+          ishaWindow.contains(const ClockTime(hour: 14, minute: 0)),
+          isFalse,
+        );
+      },
+    );
   });
 
   group('PrayerCalcConfig & ConfigurablePrayerTimeProvider', () {

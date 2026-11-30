@@ -220,16 +220,46 @@ class PrayerCityPreset {
   ];
 }
 
+/// Result of astronomical prayer calculation including sunrise and full
+/// start→end waqt windows for all 5 prayers.
+class CalculatedPrayerSchedule {
+  const CalculatedPrayerSchedule({
+    required this.times,
+    required this.windows,
+    required this.sunrise,
+  });
+
+  final Map<PrayerName, ClockTime> times;
+  final Map<PrayerName, PrayerWindow> windows;
+  final ClockTime sunrise;
+}
+
 /// Pure-Dart astronomical prayer time calculator based on the USNO /
 /// PrayTimes.org solar position algorithm (2-pass iterative refinement).
 abstract final class PrayerTimeCalculator {
   /// Calculates the 5 daily prayer start times for [date] at ([latitude],
   /// [longitude]).
+  static Map<PrayerName, ClockTime> calculate({
+    required DateTime date,
+    required double latitude,
+    required double longitude,
+    PrayerCalcConfig config = const PrayerCalcConfig(),
+    double? timezoneOffsetHours,
+  }) => calculateSchedule(
+    date: date,
+    latitude: latitude,
+    longitude: longitude,
+    config: config,
+    timezoneOffsetHours: timezoneOffsetHours,
+  ).times;
+
+  /// Calculates full prayer start & end windows (including Sunrise as Fajr's
+  /// end time) for [date] at ([latitude], [longitude]).
   ///
   /// [timezoneOffsetHours] defaults to the device's local UTC offset on [date]
   /// (e.g. `6.0` for UTC+6 Bangladesh). Pass explicitly in tests for
   /// timezone-independent assertions.
-  static Map<PrayerName, ClockTime> calculate({
+  static CalculatedPrayerSchedule calculateSchedule({
     required DateTime date,
     required double latitude,
     required double longitude,
@@ -305,14 +335,35 @@ abstract final class PrayerTimeCalculator {
     }
 
     final shift = tzHours - longitude / 15.0;
+    final fajrClock = _hoursToClockTime(fajr + shift);
+    final sunriseClock = _hoursToClockTime(sunrise + shift);
     // Standard +1 minute zenith safety margin for Dhuhr.
-    return {
-      PrayerName.fajr: _hoursToClockTime(fajr + shift),
-      PrayerName.dhuhr: _hoursToClockTime(dhuhr + shift + 1.0 / 60.0),
-      PrayerName.asr: _hoursToClockTime(asr + shift),
-      PrayerName.maghrib: _hoursToClockTime(maghrib + shift),
-      PrayerName.isha: _hoursToClockTime(isha + shift),
+    final dhuhrClock = _hoursToClockTime(dhuhr + shift + 1.0 / 60.0);
+    final asrClock = _hoursToClockTime(asr + shift);
+    final maghribClock = _hoursToClockTime(maghrib + shift);
+    final ishaClock = _hoursToClockTime(isha + shift);
+
+    final times = {
+      PrayerName.fajr: fajrClock,
+      PrayerName.dhuhr: dhuhrClock,
+      PrayerName.asr: asrClock,
+      PrayerName.maghrib: maghribClock,
+      PrayerName.isha: ishaClock,
     };
+
+    final windows = {
+      PrayerName.fajr: PrayerWindow(start: fajrClock, end: sunriseClock),
+      PrayerName.dhuhr: PrayerWindow(start: dhuhrClock, end: asrClock),
+      PrayerName.asr: PrayerWindow(start: asrClock, end: maghribClock),
+      PrayerName.maghrib: PrayerWindow(start: maghribClock, end: ishaClock),
+      PrayerName.isha: PrayerWindow(start: ishaClock, end: fajrClock),
+    };
+
+    return CalculatedPrayerSchedule(
+      times: times,
+      windows: windows,
+      sunrise: sunriseClock,
+    );
   }
 
   static double _julianDate(int year, int month, int day) {

@@ -177,6 +177,7 @@ class SupabasePrayerRepository implements PrayerRepository {
                 'start_time': d.startTime.toSqlString(),
                 'end_time': d.endTime.toSqlString(),
                 'status': 'pending',
+                if (d.note != null) 'note': d.note,
               },
           ])
           .select('id');

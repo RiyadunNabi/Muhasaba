@@ -56,6 +56,7 @@ class _FakePrayerRepository implements PrayerRepository {
           title: d.title,
           startTime: d.startTime,
           endTime: d.endTime,
+          note: d.note,
         ),
       );
     }
@@ -133,23 +134,90 @@ void main() {
     );
 
     expect(stats.completedAllFiveToday, isTrue);
+    expect(stats.allFiveScheduledToday, isTrue);
+    expect(stats.todayCardByPrayer[PrayerName.dhuhr], isNotNull);
     expect(stats.currentStreak, 2);
     expect(stats.longestStreak, 2);
     expect(stats.missedCount, 0);
   });
 
-  test('GeneratePrayerCardsForDate is idempotent', () async {
+  test('SchedulePrayerCardsForDate stores manual slot and waqt note', () async {
     final repo = _FakePrayerRepository();
-    final timeProvider = ManualPrayerTimeProvider(repo);
-    final generate = GeneratePrayerCardsForDate(repo, timeProvider);
+    final schedule = SchedulePrayerCardsForDate(repo);
 
-    expect(await generate(today), 5);
-    expect(repo.cards.length, 5);
+    final added = await schedule(
+      date: today,
+      slots: const [
+        PrayerSlotInput(
+          prayer: PrayerName.dhuhr,
+          performStart: ClockTime(hour: 13, minute: 15),
+          performEnd: ClockTime(hour: 13, minute: 35),
+          window: PrayerWindow(
+            start: ClockTime(hour: 11, minute: 48),
+            end: ClockTime(hour: 15, minute: 35),
+          ),
+        ),
+      ],
+    );
 
-    // Calling again on the same day creates 0 duplicates.
-    expect(await generate(today), 0);
-    expect(repo.cards.length, 5);
+    expect(added, 1);
+    expect(repo.cards.length, 1);
+    final card = repo.cards.single;
+    expect(card.title, 'Dhuhr');
+    expect(card.startTime, const ClockTime(hour: 13, minute: 15));
+    expect(card.endTime, const ClockTime(hour: 13, minute: 35));
+    expect(card.note, 'Waqt: 11:48 AM – 3:35 PM');
+
+    // Idempotent for already-scheduled prayer.
+    expect(
+      await schedule(
+        date: today,
+        slots: const [
+          PrayerSlotInput(
+            prayer: PrayerName.dhuhr,
+            performStart: ClockTime(hour: 14, minute: 0),
+            performEnd: ClockTime(hour: 14, minute: 20),
+          ),
+        ],
+      ),
+      0,
+    );
+
+    // Rejects end earlier than start.
+    await expectLater(
+      schedule(
+        date: today,
+        slots: const [
+          PrayerSlotInput(
+            prayer: PrayerName.asr,
+            performStart: ClockTime(hour: 16, minute: 30),
+            performEnd: ClockTime(hour: 16, minute: 0),
+          ),
+        ],
+      ),
+      throwsA(isA<ValidationFailure>()),
+    );
   });
+
+  test(
+    'GeneratePrayerCardsForDate is idempotent and attaches waqt note',
+    () async {
+      final repo = _FakePrayerRepository();
+      final timeProvider = ManualPrayerTimeProvider(repo);
+      final generate = GeneratePrayerCardsForDate(repo, timeProvider);
+
+      expect(await generate(today), 5);
+      expect(repo.cards.length, 5);
+      expect(
+        repo.cards.every((c) => c.note?.startsWith('Waqt: ') ?? false),
+        isTrue,
+      );
+
+      // Calling again on the same day creates 0 duplicates.
+      expect(await generate(today), 0);
+      expect(repo.cards.length, 5);
+    },
+  );
 
   test('SavePrayerSettings rejects out-of-range duration', () {
     final repo = _FakePrayerRepository();

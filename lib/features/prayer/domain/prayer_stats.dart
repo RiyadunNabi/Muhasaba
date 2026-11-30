@@ -15,6 +15,7 @@ class PrayerStats {
   const PrayerStats({
     required this.today,
     required this.todayStatusByPrayer,
+    this.todayCardByPrayer = const {},
     required this.dailyStatus,
     required this.currentStreak,
     required this.longestStreak,
@@ -25,6 +26,7 @@ class PrayerStats {
 
   final DateTime today;
   final Map<PrayerName, CardStatus?> todayStatusByPrayer;
+  final Map<PrayerName, DayCard?> todayCardByPrayer;
   final Map<DateTime, PrayerDayStatus> dailyStatus;
   final int currentStreak;
   final int longestStreak;
@@ -35,7 +37,12 @@ class PrayerStats {
   int get todayCompletedCount =>
       todayStatusByPrayer.values.where((s) => s == CardStatus.done).length;
 
+  int get todayScheduledCount =>
+      todayCardByPrayer.values.where((c) => c != null).length;
+
   bool get completedAllFiveToday => todayCompletedCount == 5;
+
+  bool get allFiveScheduledToday => todayScheduledCount == 5;
 }
 
 /// Identifies the top-level `Prayer` tag and maps each [PrayerName] to its
@@ -130,6 +137,7 @@ PrayerStats computePrayerStats({
   // Group prayer statuses per calendar date (if multiple cards exist for the
   // same prayer on one day, `done` takes precedence over `pending`/`skipped`).
   final byDate = <DateTime, Map<PrayerName, CardStatus>>{};
+  final todayCards = <PrayerName, DayCard>{};
   DateTime? earliestTracked;
 
   for (final card in cards) {
@@ -150,12 +158,18 @@ PrayerStats computePrayerStats({
     if (prev == CardStatus.done) continue;
     if (card.status == CardStatus.done || prev == null) {
       dayMap[prayer] = card.status;
+      if (day == todayDate) {
+        todayCards[prayer] = card;
+      }
     }
   }
 
   final todayMap = byDate[todayDate] ?? const <PrayerName, CardStatus>{};
   final todayStatusByPrayer = {
     for (final p in PrayerName.values) p: todayMap[p],
+  };
+  final todayCardByPrayer = {
+    for (final p in PrayerName.values) p: todayCards[p],
   };
 
   // Build heatmap buckets for the requested window.
@@ -258,6 +272,7 @@ PrayerStats computePrayerStats({
   return PrayerStats(
     today: todayDate,
     todayStatusByPrayer: todayStatusByPrayer,
+    todayCardByPrayer: todayCardByPrayer,
     dailyStatus: dailyStatus,
     currentStreak: currentStreak,
     longestStreak: longestStreak,
@@ -265,6 +280,80 @@ PrayerStats computePrayerStats({
     trackedDaysCount: trackedDaysCount,
     perPrayerCompletionRate: perPrayerRate,
   );
+}
+
+/// User-selected performing slot for a single prayer when adding it to Today.
+class PrayerSlotInput {
+  const PrayerSlotInput({
+    required this.prayer,
+    required this.performStart,
+    required this.performEnd,
+    this.window,
+  });
+
+  final PrayerName prayer;
+  final ClockTime performStart;
+  final ClockTime performEnd;
+  final PrayerWindow? window;
+}
+
+/// Schedules user-chosen prayer slots into `muhasaba.cards` for [date].
+///
+/// Each card's `startTime` / `endTime` is the user's chosen performing slot,
+/// while `note` stores the prayer's valid waqt window (`Waqt: <start> – <end>`)
+/// so both are visible on the Daily Tracker card.
+///
+/// Idempotent per prayer: skips any prayer that already exists on [date].
+class SchedulePrayerCardsForDate {
+  const SchedulePrayerCardsForDate(this._repo);
+
+  final PrayerRepository _repo;
+
+  Future<int> call({
+    required DateTime date,
+    required List<PrayerSlotInput> slots,
+  }) async {
+    if (slots.isEmpty) return 0;
+    for (final slot in slots) {
+      if (slot.performEnd.totalMinutes < slot.performStart.totalMinutes) {
+        throw ValidationFailure(
+          '${slot.prayer.displayName} end time cannot be earlier than start time.',
+        );
+      }
+    }
+
+    final target = DateTime(date.year, date.month, date.day);
+    final tagIds = await _repo.ensurePrayerTags();
+    final existing = await _repo.fetchPrayerCardsInRange(
+      startDate: target,
+      endDate: target,
+      prayerTagIds: tagIds.values.toSet(),
+    );
+
+    final existingTagIds = {for (final c in existing) c.tagId};
+    final drafts = <PrayerCardDraft>[];
+
+    for (final slot in slots) {
+      final tagId = tagIds[slot.prayer];
+      if (tagId == null || existingTagIds.contains(tagId)) continue;
+      existingTagIds.add(tagId);
+
+      final window = slot.window;
+      drafts.add(
+        PrayerCardDraft(
+          tagId: tagId,
+          cardDate: target,
+          title: slot.prayer.displayName,
+          startTime: slot.performStart,
+          endTime: slot.performEnd,
+          note: window != null ? 'Waqt: ${window.format12Hour()}' : null,
+        ),
+      );
+    }
+
+    if (drafts.isEmpty) return 0;
+    return _repo.insertPrayerCards(drafts);
+  }
 }
 
 /// Generates missing prayer cards for [date] using [PrayerTimeProvider].
@@ -279,39 +368,25 @@ class GeneratePrayerCardsForDate {
   Future<int> call(DateTime date) async {
     final target = DateTime(date.year, date.month, date.day);
     final schedule = await _timeProvider.getPrayerTimes(target);
-    final tagIds = await _repo.ensurePrayerTags();
-    final existing = await _repo.fetchPrayerCardsInRange(
-      startDate: target,
-      endDate: target,
-      prayerTagIds: tagIds.values.toSet(),
-    );
-
-    final existingTagIds = {for (final c in existing) c.tagId};
-    final drafts = <PrayerCardDraft>[];
+    final slots = <PrayerSlotInput>[];
 
     for (final prayer in PrayerName.values) {
-      final tagId = tagIds[prayer];
       final start = schedule.times[prayer];
-      if (tagId == null || start == null) continue;
-      if (existingTagIds.contains(tagId)) continue;
-
+      if (start == null) continue;
       final endTotal = (start.totalMinutes + schedule.defaultDurationMinutes)
           .clamp(0, 23 * 60 + 59);
       final end = ClockTime(hour: endTotal ~/ 60, minute: endTotal % 60);
-
-      drafts.add(
-        PrayerCardDraft(
-          tagId: tagId,
-          cardDate: target,
-          title: prayer.displayName,
-          startTime: start,
-          endTime: end,
+      slots.add(
+        PrayerSlotInput(
+          prayer: prayer,
+          performStart: start,
+          performEnd: end,
+          window: schedule.windowFor(prayer),
         ),
       );
     }
 
-    if (drafts.isEmpty) return 0;
-    return _repo.insertPrayerCards(drafts);
+    return SchedulePrayerCardsForDate(_repo)(date: target, slots: slots);
   }
 }
 

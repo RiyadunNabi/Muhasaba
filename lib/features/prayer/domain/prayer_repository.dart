@@ -10,6 +10,7 @@ class PrayerCardDraft {
     required this.title,
     required this.startTime,
     required this.endTime,
+    this.note,
   });
 
   final String tagId;
@@ -17,6 +18,7 @@ class PrayerCardDraft {
   final String title;
   final ClockTime startTime;
   final ClockTime endTime;
+  final String? note;
 }
 
 /// Contract for prayer settings, prayer tag bootstrapping, and prayer card

@@ -65,7 +65,7 @@ class _PrayerSettingsScreenState extends ConsumerState<PrayerSettingsScreen> {
   double? get _parsedLat => double.tryParse(_latController.text.trim());
   double? get _parsedLng => double.tryParse(_lngController.text.trim());
 
-  Map<PrayerName, ClockTime>? _autoPreview() {
+  CalculatedPrayerSchedule? _autoPreview() {
     final lat = _parsedLat;
     final lng = _parsedLng;
     if (lat == null ||
@@ -76,7 +76,7 @@ class _PrayerSettingsScreenState extends ConsumerState<PrayerSettingsScreen> {
         lng > 180) {
       return null;
     }
-    return PrayerTimeCalculator.calculate(
+    return PrayerTimeCalculator.calculateSchedule(
       date: DateTime.now(),
       latitude: lat,
       longitude: lng,
@@ -145,14 +145,11 @@ class _PrayerSettingsScreenState extends ConsumerState<PrayerSettingsScreen> {
         method: _method,
         madhab: _madhab,
       ).toWire();
-      final preview = _autoPreview();
       final updated = original.copyWith(
         mode: _mode,
-        // Keep manual times synced with the latest preview when saving Auto
-        // so manual fallback always stays sensible too.
-        times: _mode == 'auto' && preview != null
-            ? preview
-            : Map<PrayerName, ClockTime>.from(_manualTimes),
+        // Preserve the user's preferred performing / manual times even when
+        // Auto mode calculates astronomical waqt windows dynamically.
+        times: Map<PrayerName, ClockTime>.from(_manualTimes),
         defaultDurationMin: _durationMin,
         latitude: () => _parsedLat,
         longitude: () => _parsedLng,
@@ -402,9 +399,22 @@ class _PrayerSettingsScreenState extends ConsumerState<PrayerSettingsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          "Today's calculated times",
-                          style: theme.textTheme.titleSmall,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                "Today's calculated waqt times",
+                                style: theme.textTheme.titleSmall,
+                              ),
+                            ),
+                            if (autoPreview != null)
+                              Text(
+                                'Sunrise ${autoPreview.sunrise.to12HourString()}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         if (autoPreview == null)
@@ -431,9 +441,9 @@ class _PrayerSettingsScreenState extends ConsumerState<PrayerSettingsScreen> {
                               ),
                               title: Text(PrayerName.values[i].displayName),
                               trailing: Text(
-                                autoPreview[PrayerName.values[i]]!
-                                    .to12HourString(),
-                                style: theme.textTheme.titleSmall?.copyWith(
+                                autoPreview.windows[PrayerName.values[i]]!
+                                    .format12Hour(),
+                                style: theme.textTheme.bodyMedium?.copyWith(
                                   color: theme.colorScheme.primary,
                                   fontWeight: FontWeight.w600,
                                 ),
