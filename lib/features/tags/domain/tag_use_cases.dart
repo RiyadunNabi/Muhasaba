@@ -1,6 +1,7 @@
 import 'package:life_tracker/core/errors/failure.dart';
 import 'package:life_tracker/features/tags/domain/tag_repository.dart';
 import 'package:life_tracker/features/tags/domain/tag_tree.dart';
+import 'package:life_tracker/shared/domain/default_tags.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 
 /// Business rules for tag names and colors, shared by create and update.
@@ -141,4 +142,48 @@ class DeleteTag {
   final TagRepository _repo;
 
   Future<void> call(String tagId) => _repo.deleteTag(tagId);
+}
+
+/// Inserts one or more [DefaultTagPreset]s (and their default sub-tags),
+/// skipping any preset whose top-level tag name already exists in [existing]
+/// (case-insensitive).
+class AddDefaultTagPresets {
+  const AddDefaultTagPresets(this._repo);
+  final TagRepository _repo;
+
+  Future<List<Tag>> call(
+    List<DefaultTagPreset> presets, {
+    required List<Tag> existing,
+  }) async {
+    final existingRootNames = {
+      for (final t in existing)
+        if (t.parentId == null) t.name.trim().toLowerCase(),
+    };
+    final created = <Tag>[];
+
+    for (final preset in presets) {
+      final key = preset.name.trim().toLowerCase();
+      if (existingRootNames.contains(key)) continue;
+
+      final root = await _repo.createTag(
+        TagDraft(name: preset.name, color: preset.color, icon: preset.icon),
+      );
+      existingRootNames.add(key);
+      created.add(root);
+
+      for (final sub in preset.subTags) {
+        final child = await _repo.createTag(
+          TagDraft(
+            name: sub.name,
+            parentId: root.id,
+            color: sub.color,
+            icon: sub.icon,
+          ),
+        );
+        created.add(child);
+      }
+    }
+
+    return created;
+  }
 }

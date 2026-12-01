@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:life_tracker/core/errors/failure.dart';
 import 'package:life_tracker/features/tags/domain/tag_repository.dart';
 import 'package:life_tracker/features/tags/domain/tag_use_cases.dart';
+import 'package:life_tracker/shared/domain/default_tags.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 
 import '../../../helpers/fake_tag_repository.dart';
@@ -144,6 +145,51 @@ void main() {
     test('surfaces ConflictFailure when tag is in use', () {
       repo.referencedIds.add('coding');
       expect(() => DeleteTag(repo)('coding'), throwsA(isA<ConflictFailure>()));
+    });
+  });
+
+  group('DefaultTagsCatalog & AddDefaultTagPresets', () {
+    test('missingFrom excludes existing top-level tags case-insensitively', () {
+      final missing = DefaultTagsCatalog.missingFrom(const [
+        Tag(id: '1', name: 'study'),
+        Tag(id: '2', name: 'Eating', isArchived: true),
+      ]);
+      final names = missing.map((p) => p.name).toList();
+      expect(names, isNot(contains('Study')));
+      expect(names, isNot(contains('Eating')));
+      expect(names, containsAll(['Sleeping', 'Power Nap', 'Prayer']));
+    });
+
+    test('AddDefaultTagPresets creates roots with sub-tags idempotently', () async {
+      final created = await AddDefaultTagPresets(repo)(
+        DefaultTagsCatalog.presets,
+        existing: repo.tags,
+      );
+
+      // Study already existed in repo, so it must be skipped while Sleeping,
+      // Power Nap, Eating (+3 sub-tags), Prayer (+5 sub-tags), etc. are added.
+      final createdNames = created.map((t) => t.name).toList();
+      expect(createdNames, isNot(contains('Study')));
+      expect(
+        createdNames,
+        containsAll([
+          'Sleeping',
+          'Power Nap',
+          'Eating',
+          'Breakfast',
+          'Lunch',
+          'Dinner',
+          'Prayer',
+          'Fajr',
+        ]),
+      );
+
+      // Re-running with the updated repo creates 0 duplicates.
+      final secondRun = await AddDefaultTagPresets(repo)(
+        DefaultTagsCatalog.presets,
+        existing: repo.tags,
+      );
+      expect(secondRun, isEmpty);
     });
   });
 }

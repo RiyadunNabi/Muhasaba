@@ -7,6 +7,7 @@ import 'package:life_tracker/features/tags/domain/tag_repository.dart';
 import 'package:life_tracker/features/tags/domain/tag_tree.dart';
 import 'package:life_tracker/features/tags/domain/tag_use_cases.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
+import 'package:life_tracker/shared/domain/default_tags.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 
 /// Active [TagRepository]. Override in tests with `FakeTagRepository`.
@@ -110,6 +111,22 @@ class TagsController extends AsyncNotifier<List<Tag>> {
           if (!removed.contains(t.id)) t,
       ]);
       ref.invalidate(tagCatalogProvider);
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<List<Tag>> addDefaultPresets(List<DefaultTagPreset> presets) async {
+    final existing = state.value ?? const <Tag>[];
+    try {
+      final created = await AddDefaultTagPresets(
+        ref.read(tagRepositoryProvider),
+      )(presets, existing: existing);
+      if (created.isNotEmpty) {
+        state = AsyncData([...existing, ...created]);
+        ref.invalidate(tagCatalogProvider);
+      }
+      return created;
     } catch (e) {
       throw mapErrorToFailure(e);
     }

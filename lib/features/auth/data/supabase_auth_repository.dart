@@ -8,6 +8,7 @@ import 'package:life_tracker/core/errors/error_mapper.dart';
 import 'package:life_tracker/core/errors/failure.dart';
 import 'package:life_tracker/features/auth/domain/auth_repository.dart';
 import 'package:life_tracker/features/auth/domain/user_profile.dart';
+import 'package:life_tracker/shared/domain/default_tags.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Supabase + native Google Sign-In implementation of [AuthRepository]
@@ -134,9 +135,52 @@ class SupabaseAuthRepository implements AuthRepository {
           .eq('id', user.id)
           .single();
 
+      await _seedDefaultTagsIfEmpty();
       return _profileFromMap(row);
     } catch (e) {
       throw mapErrorToFailure(e);
+    }
+  }
+
+  /// Best-effort one-time seeding of starter tags for brand-new accounts that
+  /// have zero tags yet. Never runs once the user already has any tags.
+  Future<void> _seedDefaultTagsIfEmpty() async {
+    try {
+      final existing = await _client.from('tags').select('id').limit(1);
+      if (existing.isNotEmpty) return;
+
+      final rootRows = await _client
+          .from('tags')
+          .insert([
+            for (final preset in DefaultTagsCatalog.presets)
+              {'name': preset.name, 'color': preset.color, 'icon': preset.icon},
+          ])
+          .select('id, name');
+
+      final idByName = {
+        for (final row in rootRows)
+          (row['name'] as String).toLowerCase(): row['id'] as String,
+      };
+
+      final childPayload = <Map<String, dynamic>>[];
+      for (final preset in DefaultTagsCatalog.presets) {
+        final parentId = idByName[preset.name.toLowerCase()];
+        if (parentId == null) continue;
+        for (final sub in preset.subTags) {
+          childPayload.add({
+            'parent_id': parentId,
+            'name': sub.name,
+            'color': sub.color,
+            'icon': sub.icon,
+          });
+        }
+      }
+      if (childPayload.isNotEmpty) {
+        await _client.from('tags').insert(childPayload);
+      }
+    } catch (_) {
+      // Never block sign-in if starter tag seeding encounters a transient issue;
+      // the user can still 1-tap add them on the Tags tab.
     }
   }
 

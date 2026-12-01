@@ -22,6 +22,8 @@ abstract final class TagVisuals {
     TagIconOption('book', 'Reading', Icons.menu_book_outlined),
     TagIconOption('fitness', 'Fitness', Icons.fitness_center_outlined),
     TagIconOption('bedtime', 'Sleep', Icons.bedtime_outlined),
+    TagIconOption('nap', 'Power Nap', Icons.snooze_outlined),
+    TagIconOption('break', 'Break', Icons.coffee_outlined),
     TagIconOption('home', 'Home', Icons.home_outlined),
     TagIconOption('people', 'Family', Icons.people_outline),
     TagIconOption('commute', 'Travel', Icons.directions_transit_outlined),

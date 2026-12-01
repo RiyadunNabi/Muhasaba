@@ -29,8 +29,22 @@ begin
   insert into muhasaba.tags (user_id, name, color, icon)
     values (uid, 'Prayer', '#10B981', 'mosque') returning id into prayer;
 
+  insert into muhasaba.tags (user_id, name, color, icon) values
+    (uid, 'Sleeping', '#6366F1', 'bedtime'),
+    (uid, 'Power Nap', '#8B5CF6', 'nap'),
+    (uid, 'Exercise', '#F97316', 'fitness'),
+    (uid, 'Work', '#14B8A6', 'work'),
+    (uid, 'Quran', '#10B981', 'book'),
+    (uid, 'Family', '#EC4899', 'people'),
+    (uid, 'Break', '#06B6D4', 'break'),
+    (uid, 'Commute', '#64748B', 'commute'),
+    (uid, 'Personal Care', '#84CC16', 'health');
+
   insert into muhasaba.tags (user_id, parent_id, name, color, icon)
     values (uid, study, 'Coding', '#6366F1', 'code') returning id into coding;
+  insert into muhasaba.tags (user_id, parent_id, name, color, icon) values
+    (uid, study, 'Reading', '#06B6D4', 'book'),
+    (uid, study, 'Classes', '#3B82F6', 'school');
   insert into muhasaba.tags (user_id, parent_id, name, color)
     values (uid, coding, 'Algorithms', '#8B5CF6');
 

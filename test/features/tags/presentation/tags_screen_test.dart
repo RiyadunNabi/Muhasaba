@@ -137,4 +137,59 @@ void main() {
 
     expect(find.text('Prayer'), findsOneWidget);
   });
+
+  testWidgets('adds all default tags from empty state in one tap', (
+    tester,
+  ) async {
+    final repo = FakeTagRepository();
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Add default tags'), findsOneWidget);
+    await tester.tap(find.text('Add default tags'));
+    await tester.pumpAndSettle();
+
+    final names = repo.tags.map((t) => t.name).toSet();
+    expect(
+      names,
+      containsAll(['Study', 'Sleeping', 'Eating', 'Power Nap', 'Prayer']),
+    );
+    // Frequently used card disappears once all default presets exist.
+    expect(find.text('Frequently used tags'), findsNothing);
+  });
+
+  testWidgets('adds individual frequently used tag chip and then remaining', (
+    tester,
+  ) async {
+    final repo = FakeTagRepository(const [
+      Tag(id: 'study', name: 'Study', color: '#3B82F6', icon: 'school'),
+    ]);
+    await tester.pumpWidget(_buildTestApp(repo));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Frequently used tags'), findsOneWidget);
+    expect(find.text('Power Nap'), findsOneWidget);
+
+    // Tap single Power Nap chip.
+    await tester.tap(find.text('Power Nap'));
+    await tester.pumpAndSettle();
+
+    expect(repo.tags.any((t) => t.name == 'Power Nap'), isTrue);
+    expect(find.text('Added "Power Nap"'), findsOneWidget);
+
+    // Tap "Add all ..." to add the rest (Sleeping, Eating, Prayer, etc.).
+    final addAllFinder = find.textContaining('Add all ');
+    await tester.scrollUntilVisible(
+      addAllFinder,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(addAllFinder);
+    await tester.pumpAndSettle();
+
+    expect(repo.tags.any((t) => t.name == 'Sleeping'), isTrue);
+    expect(repo.tags.any((t) => t.name == 'Eating'), isTrue);
+    expect(repo.tags.any((t) => t.name == 'Breakfast'), isTrue);
+    expect(find.text('Frequently used tags'), findsNothing);
+  });
 }
