@@ -21,7 +21,6 @@ class TagsScreen extends ConsumerStatefulWidget {
 class _TagsScreenState extends ConsumerState<TagsScreen> {
   final Set<String> _expandedIds = {};
   bool _addingPresets = false;
-  bool? _presetsExpandedOverride;
 
   void _toggleExpanded(String tagId) {
     setState(() {
@@ -33,9 +32,8 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
 
   Future<void> _addDefaultPresets(
     BuildContext context,
-    List<DefaultTagPreset> presets, {
-    String? singleName,
-  }) async {
+    List<DefaultTagPreset> presets,
+  ) async {
     if (_addingPresets || presets.isEmpty) return;
     setState(() => _addingPresets = true);
     try {
@@ -44,17 +42,9 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
           .addDefaultPresets(presets);
       if (!context.mounted) return;
       final rootCount = created.where((t) => t.parentId == null).length;
-      final subCount = created.length - rootCount;
-      final String message;
-      if (created.isEmpty) {
-        message = 'Those default tags already exist.';
-      } else if (singleName != null) {
-        message = subCount > 0
-            ? 'Added "$singleName" with $subCount sub-tags'
-            : 'Added "$singleName"';
-      } else {
-        message = 'Added $rootCount default ${rootCount == 1 ? 'tag' : 'tags'}';
-      }
+      final message = created.isEmpty
+          ? 'Default tags already exist.'
+          : 'Added $rootCount default ${rootCount == 1 ? 'tag' : 'tags'}';
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
     } catch (e) {
@@ -191,38 +181,15 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
           final fullTree = TagTree(tags);
           final visibleTree = TagTree(visible);
           final flatNodes = _visibleNodes(visibleTree);
-          final showPresetsCard = missingPresets.isNotEmpty;
-          final presetsExpanded =
-              _presetsExpandedOverride ??
-              (visibleTree.buildForest().length < 5);
 
           return RefreshIndicator(
             onRefresh: () =>
                 ref.read(tagsControllerProvider.notifier).refresh(),
             child: ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
-              itemCount: flatNodes.length + (showPresetsCard ? 1 : 0),
+              itemCount: flatNodes.length,
               separatorBuilder: (_, _) => const SizedBox(height: 4),
               itemBuilder: (context, index) {
-                if (showPresetsCard && index == flatNodes.length) {
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: _FrequentlyUsedTagsCard(
-                      presets: missingPresets,
-                      expanded: presetsExpanded,
-                      busy: _addingPresets,
-                      onToggleExpanded: () => setState(
-                        () => _presetsExpandedOverride = !presetsExpanded,
-                      ),
-                      onAddOne: (preset) => _addDefaultPresets(context, [
-                        preset,
-                      ], singleName: preset.name),
-                      onAddAll: () =>
-                          _addDefaultPresets(context, missingPresets),
-                    ),
-                  );
-                }
-
                 final node = flatNodes[index];
                 final hasChildren = node.children.isNotEmpty;
                 final isExpanded = _expandedIds.contains(node.tag.id);
@@ -566,152 +533,6 @@ class _TagTile extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _FrequentlyUsedTagsCard extends StatelessWidget {
-  const _FrequentlyUsedTagsCard({
-    required this.presets,
-    required this.expanded,
-    required this.busy,
-    required this.onToggleExpanded,
-    required this.onAddOne,
-    required this.onAddAll,
-  });
-
-  final List<DefaultTagPreset> presets;
-  final bool expanded;
-  final bool busy;
-  final VoidCallback onToggleExpanded;
-  final ValueChanged<DefaultTagPreset> onAddOne;
-  final VoidCallback onAddAll;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 10, 8, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onToggleExpanded,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.auto_awesome_outlined,
-                      size: 18,
-                      color: theme.colorScheme.primary,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Frequently used tags',
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            '${presets.length} available • tap to add',
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: expanded
-                          ? 'Collapse frequently used tags'
-                          : 'Expand frequently used tags',
-                      icon: Icon(
-                        expanded
-                            ? Icons.expand_less_rounded
-                            : Icons.expand_more_rounded,
-                      ),
-                      onPressed: onToggleExpanded,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (expanded) ...[
-              const SizedBox(height: 10),
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final preset in presets)
-                      _PresetTagChip(
-                        preset: preset,
-                        disabled: busy,
-                        onPressed: () => onAddOne(preset),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: FilledButton.tonalIcon(
-                  onPressed: busy ? null : onAddAll,
-                  icon: busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.playlist_add_rounded),
-                  label: Text(
-                    busy
-                        ? 'Adding tags…'
-                        : 'Add all ${presets.length} default tags',
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PresetTagChip extends StatelessWidget {
-  const _PresetTagChip({
-    required this.preset,
-    required this.disabled,
-    required this.onPressed,
-  });
-
-  final DefaultTagPreset preset;
-  final bool disabled;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final accent = parseHexColor(preset.color) ?? theme.colorScheme.primary;
-
-    return ActionChip(
-      avatar: Icon(TagVisuals.iconFor(preset.icon), size: 16, color: accent),
-      label: Text(preset.name),
-      backgroundColor: accent.withValues(alpha: 0.08),
-      side: BorderSide(color: accent.withValues(alpha: 0.3)),
-      visualDensity: VisualDensity.compact,
-      onPressed: disabled ? null : onPressed,
     );
   }
 }

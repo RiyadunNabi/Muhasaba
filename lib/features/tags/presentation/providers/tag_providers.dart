@@ -6,6 +6,7 @@ import 'package:life_tracker/features/tags/data/supabase_tag_repository.dart';
 import 'package:life_tracker/features/tags/domain/tag_repository.dart';
 import 'package:life_tracker/features/tags/domain/tag_tree.dart';
 import 'package:life_tracker/features/tags/domain/tag_use_cases.dart';
+import 'package:life_tracker/shared/data/default_tags_seeder.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
 import 'package:life_tracker/shared/domain/default_tags.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
@@ -36,7 +37,23 @@ class TagsController extends AsyncNotifier<List<Tag>> {
     // Re-fetch automatically when the signed-in user changes.
     final userId = ref.watch(currentAuthUserProvider.select((u) => u?.id));
     if (userId == null) return const [];
-    return ref.watch(tagRepositoryProvider).fetchTags(includeArchived: true);
+    final repo = ref.watch(tagRepositoryProvider);
+    final seedStore = ref.watch(defaultTagSeedStoreProvider);
+
+    final existing = await repo.fetchTags(includeArchived: true);
+    final seeded = await DefaultTagsSeedCoordinator.runOncePerUser(
+      userId: userId,
+      store: seedStore,
+      seed: () => AddDefaultTagPresets(repo)(
+        DefaultTagsCatalog.presets,
+        existing: existing,
+      ),
+    );
+    if (seeded) {
+      if (ref.mounted) ref.invalidate(tagCatalogProvider);
+      return repo.fetchTags(includeArchived: true);
+    }
+    return existing;
   }
 
   Future<void> refresh() async {

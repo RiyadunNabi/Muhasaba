@@ -10,6 +10,7 @@ import 'package:life_tracker/features/auth/domain/user_profile.dart';
 import 'package:life_tracker/features/auth/presentation/providers/auth_providers.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/providers/daily_tracker_providers.dart';
 import 'package:life_tracker/features/tags/presentation/providers/tag_providers.dart';
+import 'package:life_tracker/shared/data/default_tags_seeder.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
 
 import '../helpers/fake_daily_tracker_repositories.dart';
@@ -77,6 +78,9 @@ void main() {
           ),
           authRepositoryProvider.overrideWithValue(authRepo),
           tagRepositoryProvider.overrideWithValue(tagRepo),
+          defaultTagSeedStoreProvider.overrideWithValue(
+            InMemoryDefaultTagSeedStore(),
+          ),
           tagCatalogProvider.overrideWith((ref) async => const []),
           dailyCardRepositoryProvider.overrideWithValue(
             FakeDailyCardRepository(),
@@ -100,10 +104,11 @@ void main() {
     expect(find.text('Habits'), findsOneWidget);
     expect(find.text('Stats'), findsOneWidget);
 
-    // Navigate to Tags tab.
+    // Navigate to Tags tab — default starter tags are auto-seeded immediately.
     await tester.tap(find.text('Tags'));
     await tester.pumpAndSettle();
-    expect(find.text('No tags yet'), findsOneWidget);
+    expect(find.text('Eating'), findsOneWidget);
+    expect(find.text('Power Nap'), findsOneWidget);
 
     // Open Settings → verifies dynamically registered feature entries.
     await tester.tap(find.byTooltip('Settings'));

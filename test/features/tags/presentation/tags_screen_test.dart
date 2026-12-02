@@ -4,6 +4,7 @@ import 'package:life_tracker/core/errors/failure.dart';
 import 'package:life_tracker/core/network/auth_session.dart';
 import 'package:life_tracker/features/tags/presentation/providers/tag_providers.dart';
 import 'package:life_tracker/features/tags/presentation/screens/tags_screen.dart';
+import 'package:life_tracker/shared/data/default_tags_seeder.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,12 +16,15 @@ const _testUser = AuthUser(
   displayName: 'Riyad',
 );
 
-Widget _buildTestApp(FakeTagRepository repo) {
+Widget _buildTestApp(FakeTagRepository repo, {DefaultTagSeedStore? seedStore}) {
   return ProviderScope(
     retry: (_, _) => null,
     overrides: [
       currentAuthUserProvider.overrideWithValue(_testUser),
       tagRepositoryProvider.overrideWithValue(repo),
+      defaultTagSeedStoreProvider.overrideWithValue(
+        seedStore ?? InMemoryDefaultTagSeedStore(seededUserIds: {'user-1'}),
+      ),
     ],
     child: const MaterialApp(home: TagsScreen()),
   );
@@ -154,42 +158,53 @@ void main() {
       names,
       containsAll(['Study', 'Sleeping', 'Eating', 'Power Nap', 'Prayer']),
     );
-    // Frequently used card disappears once all default presets exist.
-    expect(find.text('Frequently used tags'), findsNothing);
   });
 
-  testWidgets('adds individual frequently used tag chip and then remaining', (
-    tester,
-  ) async {
-    final repo = FakeTagRepository(const [
-      Tag(id: 'study', name: 'Study', color: '#3B82F6', icon: 'school'),
-    ]);
-    await tester.pumpWidget(_buildTestApp(repo));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'automatically seeds missing default tags once without manual click',
+    (tester) async {
+      // Simulate an existing user who already has "Prayer" but hasn't had
+      // starter tags auto-seeded yet.
+      final repo = FakeTagRepository(const [
+        Tag(id: 'existing-prayer', name: 'Prayer', color: '#10B981'),
+      ]);
+      final seedStore = InMemoryDefaultTagSeedStore();
 
-    expect(find.text('Frequently used tags'), findsOneWidget);
-    expect(find.text('Power Nap'), findsOneWidget);
+      await tester.pumpWidget(_buildTestApp(repo, seedStore: seedStore));
+      await tester.pumpAndSettle();
 
-    // Tap single Power Nap chip.
-    await tester.tap(find.text('Power Nap'));
-    await tester.pumpAndSettle();
+      // Default tags are immediately present with zero button clicks.
+      final names = repo.tags.map((t) => t.name).toSet();
+      expect(
+        names,
+        containsAll([
+          'Study',
+          'Sleeping',
+          'Power Nap',
+          'Eating',
+          'Breakfast',
+          'Prayer',
+          'Exercise',
+          'Work',
+          'Quran',
+          'Family',
+          'Break',
+          'Commute',
+          'Personal Care',
+        ]),
+      );
+      // Existing Prayer tag was not duplicated.
+      expect(repo.tags.where((t) => t.name == 'Prayer').length, 1);
 
-    expect(repo.tags.any((t) => t.name == 'Power Nap'), isTrue);
-    expect(find.text('Added "Power Nap"'), findsOneWidget);
+      // Deleting "Commute" and reloading must NOT re-add it.
+      final commute = repo.tags.firstWhere((t) => t.name == 'Commute');
+      await repo.deleteTag(commute.id);
 
-    // Tap "Add all ..." to add the rest (Sleeping, Eating, Prayer, etc.).
-    final addAllFinder = find.textContaining('Add all ');
-    await tester.scrollUntilVisible(
-      addAllFinder,
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(addAllFinder);
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(_buildTestApp(repo, seedStore: seedStore));
+      await tester.pumpAndSettle();
 
-    expect(repo.tags.any((t) => t.name == 'Sleeping'), isTrue);
-    expect(repo.tags.any((t) => t.name == 'Eating'), isTrue);
-    expect(repo.tags.any((t) => t.name == 'Breakfast'), isTrue);
-    expect(find.text('Frequently used tags'), findsNothing);
-  });
+      expect(repo.tags.any((t) => t.name == 'Commute'), isFalse);
+    },
+  );
 }
