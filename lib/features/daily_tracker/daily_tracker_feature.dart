@@ -16,9 +16,9 @@ class DailyTrackerFeature extends AppFeature {
 
   @override
   FeatureNavItem get navItem => const FeatureNavItem(
-    label: 'Today',
-    icon: Icons.today_outlined,
-    selectedIcon: Icons.today,
+    label: 'Daily',
+    icon: Icons.calendar_today_outlined,
+    selectedIcon: Icons.calendar_today_rounded,
     path: path,
   );
 

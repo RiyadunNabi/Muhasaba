@@ -78,6 +78,24 @@ void main() {
     expect(tree.effectiveColor('asr'), isNull);
   });
 
+  test(
+    'effectiveIcon resolves mosque for all Prayer tags and inherits otherwise',
+    () {
+      final iconTree = TagTree(const [
+        Tag(id: 'study', name: 'Study', icon: 'school'),
+        Tag(id: 'math', name: 'Math', parentId: 'study'),
+        Tag(id: 'prayer', name: 'Prayer'),
+        Tag(id: 'fajr', name: 'Fajr', parentId: 'prayer'),
+        Tag(id: 'dhuhr', name: 'Dhuhr', parentId: 'prayer', icon: 'label'),
+      ]);
+      expect(iconTree.effectiveIcon('study'), 'school');
+      expect(iconTree.effectiveIcon('math'), 'school');
+      expect(iconTree.effectiveIcon('prayer'), 'mosque');
+      expect(iconTree.effectiveIcon('fajr'), 'mosque');
+      expect(iconTree.effectiveIcon('dhuhr'), 'mosque');
+    },
+  );
+
   test('canMoveUnder prevents cycles', () {
     expect(tree.canMoveUnder('study', null), isTrue);
     expect(tree.canMoveUnder('study', 'study'), isFalse);

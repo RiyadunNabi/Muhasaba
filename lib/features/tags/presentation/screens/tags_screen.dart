@@ -112,7 +112,11 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
           error: error,
           onRetry: () => ref.read(tagsControllerProvider.notifier).refresh(),
         ),
-        data: (tags) {
+        data: (rawTags) {
+          final tags = [
+            for (final t in rawTags)
+              if (!t.isSystemUntagged) t,
+          ];
           final visible = showArchived
               ? tags
               : [
@@ -198,6 +202,7 @@ class _TagsScreenState extends ConsumerState<TagsScreen> {
                   node: node,
                   isExpanded: isExpanded,
                   effectiveColorHex: fullTree.effectiveColor(node.tag.id),
+                  effectiveIconKey: fullTree.effectiveIcon(node.tag.id),
                   breadcrumb: node.depth >= 2
                       ? fullTree
                             .pathTo(node.tag.id)
@@ -325,6 +330,7 @@ class _TagTile extends StatelessWidget {
     required this.node,
     required this.isExpanded,
     required this.effectiveColorHex,
+    required this.effectiveIconKey,
     required this.breadcrumb,
     required this.onToggleExpand,
     required this.onEdit,
@@ -336,6 +342,7 @@ class _TagTile extends StatelessWidget {
   final TagNode node;
   final bool isExpanded;
   final String? effectiveColorHex;
+  final String? effectiveIconKey;
   final String? breadcrumb;
   final VoidCallback? onToggleExpand;
   final VoidCallback onEdit;
@@ -380,7 +387,7 @@ class _TagTile extends StatelessWidget {
                     alpha: tag.isArchived ? 0.1 : 0.16,
                   ),
                   child: Icon(
-                    TagVisuals.iconFor(tag.icon),
+                    TagVisuals.iconFor(effectiveIconKey),
                     size: 18,
                     color: tag.isArchived
                         ? theme.colorScheme.onSurfaceVariant

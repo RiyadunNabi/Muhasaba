@@ -84,21 +84,34 @@ void main() {
 
     expect(find.text('No habits tracked yet'), findsOneWidget);
 
-    await tester.tap(find.text('New habit'));
+    await tester.tap(find.byTooltip('New habit'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.byType(TextFormField), 'Scrolling Facebook');
     await tester.tap(find.text('Start tracking'));
     await tester.pumpAndSettle();
 
+    expect(find.text('I commit to quit:'), findsOneWidget);
     expect(find.text('Scrolling Facebook'), findsOneWidget);
-    expect(find.text('Relapse'), findsOneWidget);
+    expect(find.text('Abstinence Time'), findsOneWidget);
+    expect(find.text('1 day'), findsOneWidget);
 
-    await tester.tap(find.text('Relapse'));
+    await tester.tap(find.byTooltip('Habit actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log relapse'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Reset timer'));
     await tester.pumpAndSettle();
 
     expect(repo.streaks.length, 1);
+  });
+
+  test('HabitMilestone computes 50 days and 84% for 42d 11h 40m 23s', () {
+    final milestone = HabitMilestone.forDuration(
+      const Duration(days: 42, hours: 11, minutes: 40, seconds: 23),
+    );
+    expect(milestone.targetDays, 50);
+    expect(milestone.label, '50 days');
+    expect(milestone.percent, 84);
   });
 }

@@ -97,15 +97,15 @@ void main() {
     // Profile bootstrap ran eagerly on entering the shell.
     expect(authRepo.ensureProfileCalls, 1);
 
-    // Bottom navigation renders all 5 registered feature tabs.
-    expect(find.text('Today'), findsWidgets);
-    expect(find.text('Tags'), findsOneWidget);
+    // Bottom navigation renders the 4 registered feature tabs (Tags moved to
+    // Daily header).
+    expect(find.text('Daily'), findsOneWidget);
     expect(find.text('Prayer'), findsOneWidget);
     expect(find.text('Habits'), findsOneWidget);
     expect(find.text('Stats'), findsOneWidget);
 
-    // Navigate to Tags tab — default starter tags are auto-seeded immediately.
-    await tester.tap(find.text('Tags'));
+    // Open Tags from Daily header action — default starter tags auto-seed.
+    await tester.tap(find.byTooltip('Tags'));
     await tester.pumpAndSettle();
     expect(find.text('Eating'), findsOneWidget);
     expect(find.text('Power Nap'), findsOneWidget);

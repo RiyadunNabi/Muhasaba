@@ -79,31 +79,72 @@ void main() {
     expect(find.text('50%'), findsOneWidget);
   });
 
-  testWidgets('creates a new card from form sheet', (tester) async {
-    final repo = FakeDailyCardRepository();
+  testWidgets(
+    'creates an untagged card by default and supports collapsible tag picker',
+    (tester) async {
+      final repo = FakeDailyCardRepository();
 
-    await tester.pumpWidget(_buildApp(cardRepo: repo));
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(_buildApp(cardRepo: repo));
+      await tester.pumpAndSettle();
 
-    expect(find.text('No cards planned'), findsOneWidget);
+      expect(find.text('No cards planned'), findsOneWidget);
 
-    await tester.tap(find.text('New card'));
-    await tester.pumpAndSettle();
+      // New card defaults to Untagged without forcing a tag selection.
+      await tester.tap(find.text('New card'));
+      await tester.pumpAndSettle();
 
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Title'),
-      'Read Surah Al-Kahf',
-    );
-    await tester.tap(find.text('Create card'));
-    await tester.pumpAndSettle();
+      expect(find.text('Untagged'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Title'),
+        'Read Surah Al-Kahf',
+      );
+      await tester.tap(find.text('Create card'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Read Surah Al-Kahf'), findsOneWidget);
-    expect(repo.cards.length, 1);
-  });
+      expect(find.text('Read Surah Al-Kahf'), findsOneWidget);
+      expect(repo.cards.length, 1);
+      expect(repo.cards.single.tagId, 'untagged');
 
-  testWidgets('copies yesterday plan and adds cards from templates', (
+      // Create a second card using the collapsible tag picker to select a sub-tag.
+      await tester.tap(find.text('New card'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Title'),
+        'Graph Algorithms',
+      );
+      await tester.tap(find.text('Untagged').last);
+      await tester.pumpAndSettle();
+
+      // Sub-tag "Coding" is collapsed under "Study" by default.
+      expect(find.text('Study'), findsOneWidget);
+      expect(find.text('Coding'), findsNothing);
+
+      await tester.tap(find.byTooltip('Expand Study sub-tags'));
+      await tester.pumpAndSettle();
+      expect(find.text('Coding'), findsOneWidget);
+
+      await tester.tap(find.text('Coding'));
+      await tester.pumpAndSettle();
+      expect(find.text('Study › Coding'), findsOneWidget);
+
+      await tester.tap(find.text('Create card'));
+      await tester.pumpAndSettle();
+
+      expect(repo.cards.length, 2);
+      expect(
+        repo.cards.any(
+          (c) => c.title == 'Graph Algorithms' && c.tagId == 'coding',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets('copies selected cards from previous plan and adds templates', (
     tester,
   ) async {
+    final twoDaysAgo = DateTime(today.year, today.month, today.day - 2);
     final cardRepo = FakeDailyCardRepository([
       DayCard(
         id: 'y1',
@@ -111,6 +152,19 @@ void main() {
         cardDate: yesterday,
         title: 'Morning Review',
         status: CardStatus.done,
+      ),
+      DayCard(
+        id: 'y2',
+        tagId: 'eating',
+        cardDate: yesterday,
+        title: 'Dinner',
+        status: CardStatus.done,
+      ),
+      DayCard(
+        id: 'd2',
+        tagId: 'study',
+        cardDate: twoDaysAgo,
+        title: 'Older Session',
       ),
     ]);
     final templateRepo = FakeCardTemplateRepository(const [
@@ -128,10 +182,33 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Copy yesterday's plan from empty state quick button.
-    await tester.tap(find.text('Copy yesterday'));
+    // Open "Copy previous plan" sheet from empty state quick button.
+    await tester.tap(find.text('Copy previous plan'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Morning Review'), findsOneWidget);
+    expect(find.text('Dinner'), findsOneWidget);
+    expect(find.text('Copy 2 cards'), findsOneWidget);
+
+    // Uncheck "Dinner" to copy only "Morning Review".
+    await tester.tap(find.text('Dinner'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy 1 card'), findsOneWidget);
+
+    await tester.tap(find.text('Copy 1 card'));
     await tester.pumpAndSettle();
     expect(find.text('Morning Review'), findsOneWidget);
+    expect(find.text('Dinner'), findsNothing);
+
+    // Switch to 2 days ago via AppBar Copy previous plan button.
+    await tester.tap(find.byTooltip('Copy previous plan'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2 days ago'));
+    await tester.pumpAndSettle();
+    expect(find.text('Older Session'), findsOneWidget);
+    await tester.tap(find.text('Copy 1 card'));
+    await tester.pumpAndSettle();
+    expect(find.text('Older Session'), findsOneWidget);
 
     // Add Breakfast from templates via Day tools menu.
     await tester.tap(find.byTooltip('Day tools'));
@@ -145,7 +222,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Breakfast'), findsOneWidget);
-    expect(find.text('0 / 2 done'), findsOneWidget);
+    expect(find.text('0 / 3 done'), findsOneWidget);
   });
 
   testWidgets('shows offline error view and recovers on Retry', (tester) async {

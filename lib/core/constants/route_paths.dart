@@ -5,4 +5,5 @@
 abstract final class CoreRoutes {
   static const login = '/login';
   static const settings = '/settings';
+  static const tags = '/tags';
 }

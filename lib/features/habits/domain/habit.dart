@@ -106,3 +106,56 @@ String formatCompactDuration(Duration d) {
   if (mins > 0) return '${mins}m ${secs}s';
   return '${secs}s';
 }
+
+/// Next abstinence milestone and current progress towards it (e.g. `50 days`,
+/// `84%`).
+class HabitMilestone {
+  const HabitMilestone({required this.targetDays, required this.progress});
+
+  static const List<int> _ladderDays = [
+    1,
+    3,
+    7,
+    14,
+    30,
+    50,
+    90,
+    120,
+    180,
+    365,
+    500,
+    730,
+    1000,
+  ];
+
+  /// Computes the next upcoming day milestone and fractional progress `[0, 1]`
+  /// for [elapsed].
+  factory HabitMilestone.forDuration(Duration elapsed) {
+    final safe = elapsed.isNegative ? Duration.zero : elapsed;
+    final elapsedSeconds = safe.inSeconds;
+    const secondsPerDay = 86400;
+
+    var target = _ladderDays.last;
+    var found = false;
+    for (final d in _ladderDays) {
+      if (elapsedSeconds < d * secondsPerDay) {
+        target = d;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      target = ((safe.inDays ~/ 365) + 1) * 365;
+    }
+
+    final ratio = (elapsedSeconds / (target * secondsPerDay)).clamp(0.0, 1.0);
+    return HabitMilestone(targetDays: target, progress: ratio);
+  }
+
+  final int targetDays;
+  final double progress;
+
+  int get percent => (progress * 100).floor().clamp(0, 100);
+
+  String get label => targetDays == 1 ? '1 day' : '$targetDays days';
+}

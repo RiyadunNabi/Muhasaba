@@ -11,6 +11,7 @@ import 'package:life_tracker/shared/domain/day_card.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 import 'package:life_tracker/shared/domain/tag_tree.dart';
 import 'package:life_tracker/shared/widgets/async_state_view.dart';
+import 'package:life_tracker/shared/widgets/collapsible_tag_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Route path for managing reusable card templates.
@@ -269,14 +270,6 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
 
   bool get _isEditing => widget.editing != null;
 
-  List<TagNode> _selectableTags() {
-    final active = [
-      for (final t in widget.allTags)
-        if (!t.isArchived || t.id == widget.editing?.tagId) t,
-    ];
-    return TagTree(active).flatten();
-  }
-
   @override
   void initState() {
     super.initState();
@@ -284,9 +277,14 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
     _titleController = TextEditingController(text: editing?.title ?? '');
     _start = editing?.defaultStart;
     _end = editing?.defaultEnd;
-    final options = _selectableTags();
-    _tagId =
-        editing?.tagId ?? (options.isNotEmpty ? options.first.tag.id : null);
+    if (editing != null) {
+      final existingTag = TagTree(widget.allTags)[editing.tagId];
+      _tagId = (existingTag == null || existingTag.isSystemUntagged)
+          ? null
+          : editing.tagId;
+    } else {
+      _tagId = null;
+    }
   }
 
   @override
@@ -316,10 +314,6 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    if (_tagId == null) {
-      setState(() => _error = 'Create at least one tag first.');
-      return;
-    }
 
     setState(() {
       _saving = true;
@@ -327,11 +321,12 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
     });
     try {
       final controller = ref.read(cardTemplatesControllerProvider.notifier);
+      final tagIdToSave = _tagId ?? '';
       if (_isEditing) {
         await controller.updateTemplate(
           widget.editing!.copyWith(
             title: _titleController.text,
-            tagId: _tagId,
+            tagId: tagIdToSave,
             defaultStart: () => _start,
             defaultEnd: () => _end,
           ),
@@ -339,7 +334,7 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
       } else {
         await controller.createTemplate(
           CardTemplateDraft(
-            tagId: _tagId!,
+            tagId: tagIdToSave,
             title: _titleController.text,
             defaultStart: _start,
             defaultEnd: _end,
@@ -357,11 +352,6 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tagOptions = _selectableTags();
-    final validTagIds = {for (final n in tagOptions) n.tag.id};
-    final effectiveTagId = _tagId != null && validTagIds.contains(_tagId)
-        ? _tagId
-        : null;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -420,25 +410,12 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: effectiveTagId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Tag'),
-                      items: [
-                        for (final node in tagOptions)
-                          DropdownMenuItem<String>(
-                            value: node.tag.id,
-                            child: Text(
-                              '${'  ' * node.depth}${node.depth > 0 ? '↳ ' : ''}${node.tag.name}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: _saving
-                          ? null
-                          : (value) => setState(() => _tagId = value),
-                      validator: (value) =>
-                          value == null ? 'Please choose a tag.' : null,
+                    CollapsibleTagField(
+                      allTags: widget.allTags,
+                      selectedTagId: _tagId,
+                      enabled: !_saving,
+                      includeArchivedId: widget.editing?.tagId,
+                      onChanged: (value) => setState(() => _tagId = value),
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -488,7 +465,7 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
             ),
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: _saving || tagOptions.isEmpty ? null : _submit,
+              onPressed: _saving ? null : _submit,
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),

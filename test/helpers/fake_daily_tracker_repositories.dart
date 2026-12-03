@@ -88,6 +88,12 @@ class FakeDailyCardRepository implements DailyCardRepository {
     _maybeFail();
     cards.removeWhere((c) => c.id == id);
   }
+
+  @override
+  Future<String> ensureUntaggedTagId() async {
+    _maybeFail();
+    return 'untagged';
+  }
 }
 
 /// In-memory [CardTemplateRepository] for unit and widget tests.

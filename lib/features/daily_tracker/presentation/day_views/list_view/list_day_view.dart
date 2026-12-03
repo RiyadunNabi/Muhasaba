@@ -360,10 +360,13 @@ class _DayCardTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tag = tagTree[card.tagId];
-    final tagPath = tagTree.pathLabel(card.tagId);
-    final accent =
-        parseHexColor(tagTree.effectiveColor(card.tagId)) ??
-        theme.colorScheme.primary;
+    final isUntagged = tag == null || tag.isSystemUntagged;
+    final tagPath = isUntagged ? 'Untagged' : tagTree.pathLabel(card.tagId);
+    final effectiveIcon = isUntagged ? null : tagTree.effectiveIcon(card.tagId);
+    final accent = isUntagged
+        ? theme.colorScheme.outline
+        : (parseHexColor(tagTree.effectiveColor(card.tagId)) ??
+              theme.colorScheme.primary);
     final isDone = card.status == CardStatus.done;
     final isSkipped = card.status == CardStatus.skipped;
     final timeRange = _formatTimeRange();
@@ -466,24 +469,42 @@ class _DayCardTile extends StatelessWidget {
                                       vertical: 2,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: accent.withValues(alpha: 0.14),
+                                      color: isUntagged
+                                          ? theme
+                                                .colorScheme
+                                                .surfaceContainerHighest
+                                          : accent.withValues(alpha: 0.14),
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
-                                          TagVisuals.iconFor(tag?.icon),
+                                          isUntagged
+                                              ? Icons.label_off_outlined
+                                              : TagVisuals.iconFor(
+                                                  effectiveIcon,
+                                                ),
                                           size: 13,
-                                          color: accent,
+                                          color: isUntagged
+                                              ? theme
+                                                    .colorScheme
+                                                    .onSurfaceVariant
+                                              : accent,
                                         ),
                                         const SizedBox(width: 4),
                                         Text(
                                           tagPath.isNotEmpty
                                               ? tagPath
-                                              : 'Unknown tag',
+                                              : 'Untagged',
                                           style: theme.textTheme.labelSmall
-                                              ?.copyWith(color: accent),
+                                              ?.copyWith(
+                                                color: isUntagged
+                                                    ? theme
+                                                          .colorScheme
+                                                          .onSurfaceVariant
+                                                    : accent,
+                                              ),
                                         ),
                                       ],
                                     ),

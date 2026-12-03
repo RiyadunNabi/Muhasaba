@@ -113,6 +113,21 @@ class TagTree {
     return null;
   }
 
+  /// The tag's own icon key, or the nearest ancestor's icon key.
+  ///
+  /// Any tag in the `Prayer` hierarchy always resolves to `'mosque'` so Prayer
+  /// and all 5 prayer sub-tags display the Prayer icon consistently.
+  String? effectiveIcon(String id) {
+    final path = pathTo(id);
+    if (path.isNotEmpty && path.first.name.trim().toLowerCase() == 'prayer') {
+      return 'mosque';
+    }
+    for (final t in path.reversed) {
+      if (t.icon != null && t.icon!.isNotEmpty) return t.icon;
+    }
+    return null;
+  }
+
   /// Whether [candidateParentId] can become the parent of [tagId]
   /// without creating a cycle.
   bool canMoveUnder(String tagId, String? candidateParentId) {

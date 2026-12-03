@@ -29,7 +29,14 @@ class Tag {
   final bool isArchived;
   final DateTime? updatedAt;
 
+  static const untaggedName = 'Untagged';
+
   bool get isTopLevel => parentId == null;
+
+  /// Internal neutral fallback tag used when a user creates a card without
+  /// picking any tag.
+  bool get isSystemUntagged =>
+      parentId == null && name.trim().toLowerCase() == 'untagged';
 
   Tag copyWith({
     String? name,

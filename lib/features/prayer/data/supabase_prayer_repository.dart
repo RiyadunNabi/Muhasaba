@@ -70,7 +70,7 @@ class SupabasePrayerRepository implements PrayerRepository {
     try {
       final rows = await _client
           .from('tags')
-          .select('id, parent_id, name, is_archived')
+          .select('id, parent_id, name, icon, is_archived')
           .order('name');
 
       // Find or create top-level "Prayer" tag.
@@ -79,10 +79,15 @@ class SupabasePrayerRepository implements PrayerRepository {
         if (row['parent_id'] == null &&
             (row['name'] as String).trim().toLowerCase() == 'prayer') {
           rootId = row['id'] as String;
-          if (row['is_archived'] == true) {
+          final needsUnarchive = row['is_archived'] == true;
+          final needsIcon = row['icon'] != 'mosque';
+          if (needsUnarchive || needsIcon) {
             await _client
                 .from('tags')
-                .update({'is_archived': false})
+                .update({
+                  if (needsUnarchive) 'is_archived': false,
+                  if (needsIcon) 'icon': 'mosque',
+                })
                 .eq('id', rootId);
           }
           break;
@@ -101,12 +106,14 @@ class SupabasePrayerRepository implements PrayerRepository {
       // Find or create the 5 sub-tags under Prayer.
       final existingChildren = <String, String>{};
       final archivedChildren = <String>{};
+      final childrenMissingIcon = <String>{};
       for (final row in rows) {
         if (row['parent_id'] == rootId) {
           final key = (row['name'] as String).trim().toLowerCase();
           final id = row['id'] as String;
           existingChildren[key] = id;
           if (row['is_archived'] == true) archivedChildren.add(id);
+          if (row['icon'] != 'mosque') childrenMissingIcon.add(id);
         }
       }
 
@@ -114,10 +121,15 @@ class SupabasePrayerRepository implements PrayerRepository {
       for (final prayer in PrayerName.values) {
         final existingId = existingChildren[prayer.name];
         if (existingId != null) {
-          if (archivedChildren.contains(existingId)) {
+          final needsUnarchive = archivedChildren.contains(existingId);
+          final needsIcon = childrenMissingIcon.contains(existingId);
+          if (needsUnarchive || needsIcon) {
             await _client
                 .from('tags')
-                .update({'is_archived': false})
+                .update({
+                  if (needsUnarchive) 'is_archived': false,
+                  if (needsIcon) 'icon': 'mosque',
+                })
                 .eq('id', existingId);
           }
           result[prayer] = existingId;
@@ -128,6 +140,7 @@ class SupabasePrayerRepository implements PrayerRepository {
                 'parent_id': rootId,
                 'name': prayer.displayName,
                 'color': '#10B981',
+                'icon': 'mosque',
               })
               .select('id')
               .single();

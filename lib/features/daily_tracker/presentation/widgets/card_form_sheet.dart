@@ -6,6 +6,7 @@ import 'package:life_tracker/features/daily_tracker/presentation/providers/daily
 import 'package:life_tracker/shared/domain/day_card.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 import 'package:life_tracker/shared/domain/tag_tree.dart';
+import 'package:life_tracker/shared/widgets/collapsible_tag_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Opens a modal sheet to create a new card on [date] or edit an existing card.
@@ -65,14 +66,6 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
 
   bool get _isEditing => widget.editing != null;
 
-  List<TagNode> _selectableTags() {
-    final active = [
-      for (final t in widget.allTags)
-        if (!t.isArchived || t.id == widget.editing?.tagId) t,
-    ];
-    return TagTree(active).flatten();
-  }
-
   @override
   void initState() {
     super.initState();
@@ -83,9 +76,16 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
     _endTime = editing?.endTime ?? widget.initialEndTime;
     _status = editing?.status ?? CardStatus.pending;
 
-    final options = _selectableTags();
-    _tagId =
-        editing?.tagId ?? (options.isNotEmpty ? options.first.tag.id : null);
+    // New cards start Untagged (no tag pre-selected). When editing an
+    // Untagged card, keep it displayed as Untagged (`null`).
+    if (editing != null) {
+      final existingTag = TagTree(widget.allTags)[editing.tagId];
+      _tagId = (existingTag == null || existingTag.isSystemUntagged)
+          ? null
+          : editing.tagId;
+    } else {
+      _tagId = null;
+    }
   }
 
   @override
@@ -116,10 +116,6 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    if (_tagId == null) {
-      setState(() => _errorMessage = 'Create at least one tag first.');
-      return;
-    }
 
     setState(() {
       _saving = true;
@@ -128,11 +124,12 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
 
     try {
       final controller = ref.read(dailyCardsControllerProvider.notifier);
+      final tagIdToSave = _tagId ?? '';
       if (_isEditing) {
         await controller.updateCard(
           widget.editing!.copyWith(
             title: _titleController.text,
-            tagId: _tagId,
+            tagId: tagIdToSave,
             startTime: () => _startTime,
             endTime: () => _endTime,
             status: _status,
@@ -142,7 +139,7 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
       } else {
         await controller.createCard(
           CardDraft(
-            tagId: _tagId!,
+            tagId: tagIdToSave,
             cardDate: widget.date,
             title: _titleController.text,
             startTime: _startTime,
@@ -165,11 +162,6 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tagOptions = _selectableTags();
-    final validTagIds = {for (final n in tagOptions) n.tag.id};
-    final effectiveTagId = _tagId != null && validTagIds.contains(_tagId)
-        ? _tagId
-        : null;
 
     return Padding(
       padding: EdgeInsets.only(
@@ -210,23 +202,6 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
                       ),
                       const SizedBox(height: 12),
                     ],
-                    if (tagOptions.isEmpty) ...[
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.secondaryContainer,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          'You have no active tags yet. Open the Tags tab to '
-                          'create a tag (e.g. Study, Prayer, Eating) first.',
-                          style: TextStyle(
-                            color: theme.colorScheme.onSecondaryContainer,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                    ],
                     TextFormField(
                       controller: _titleController,
                       autofocus: !_isEditing,
@@ -246,27 +221,12 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: effectiveTagId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Tag'),
-                      items: [
-                        for (final node in tagOptions)
-                          DropdownMenuItem<String>(
-                            value: node.tag.id,
-                            child: Text(
-                              '${'  ' * node.depth}${node.depth > 0 ? '↳ ' : ''}'
-                              '${node.tag.name}'
-                              '${node.tag.isArchived ? ' (Archived)' : ''}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: _saving
-                          ? null
-                          : (value) => setState(() => _tagId = value),
-                      validator: (value) =>
-                          value == null ? 'Please choose a tag.' : null,
+                    CollapsibleTagField(
+                      allTags: widget.allTags,
+                      selectedTagId: _tagId,
+                      enabled: !_saving,
+                      includeArchivedId: widget.editing?.tagId,
+                      onChanged: (value) => setState(() => _tagId = value),
                     ),
                     const SizedBox(height: 16),
                     Row(
@@ -338,7 +298,7 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
             ),
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: _saving || tagOptions.isEmpty ? null : _submit,
+              onPressed: _saving ? null : _submit,
               style: FilledButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),

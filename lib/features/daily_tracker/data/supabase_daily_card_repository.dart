@@ -3,6 +3,7 @@ import 'package:life_tracker/features/daily_tracker/data/day_card_dto.dart';
 import 'package:life_tracker/features/daily_tracker/domain/daily_card_repository.dart';
 import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cases.dart';
 import 'package:life_tracker/shared/domain/day_card.dart';
+import 'package:life_tracker/shared/domain/tag.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Supabase-backed [DailyCardRepository] targeting `muhasaba.cards`.
@@ -90,6 +91,40 @@ class SupabaseDailyCardRepository implements DailyCardRepository {
   Future<void> deleteCard(String id) async {
     try {
       await _client.from(_table).delete().eq('id', id);
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  @override
+  Future<String> ensureUntaggedTagId() async {
+    try {
+      final rows = await _client
+          .from('tags')
+          .select('id, name, parent_id, is_archived')
+          .isFilter('parent_id', null);
+      for (final row in rows) {
+        if ((row['name'] as String).trim().toLowerCase() == 'untagged') {
+          final id = row['id'] as String;
+          if (row['is_archived'] == true) {
+            await _client
+                .from('tags')
+                .update({'is_archived': false})
+                .eq('id', id);
+          }
+          return id;
+        }
+      }
+      final created = await _client
+          .from('tags')
+          .insert({
+            'name': Tag.untaggedName,
+            'color': '#64748B',
+            'icon': 'label',
+          })
+          .select('id')
+          .single();
+      return created['id'] as String;
     } catch (e) {
       throw mapErrorToFailure(e);
     }

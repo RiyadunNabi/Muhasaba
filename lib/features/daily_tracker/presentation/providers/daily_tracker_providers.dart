@@ -13,6 +13,7 @@ import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cas
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/day_view.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/list_view/list_day_view.dart';
 import 'package:life_tracker/shared/data/cards_revision_provider.dart';
+import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
 import 'package:life_tracker/shared/domain/day_card.dart';
 
 /// Active [DailyCardRepository]. Override in tests with a fake.
@@ -144,10 +145,29 @@ class DailyCardsController extends AsyncNotifier<List<DayCard>> {
     );
   }
 
+  Future<String> _resolveTagId(String rawTagId) async {
+    if (rawTagId.trim().isNotEmpty) return rawTagId;
+    final untaggedId = await ref
+        .read(dailyCardRepositoryProvider)
+        .ensureUntaggedTagId();
+    if (ref.mounted) ref.invalidate(tagCatalogProvider);
+    return untaggedId;
+  }
+
   Future<DayCard> createCard(CardDraft draft) async {
     try {
+      final resolvedTagId = await _resolveTagId(draft.tagId);
       final created = await CreateCard(ref.read(dailyCardRepositoryProvider))(
-        draft,
+        CardDraft(
+          tagId: resolvedTagId,
+          templateId: draft.templateId,
+          cardDate: draft.cardDate,
+          title: draft.title,
+          startTime: draft.startTime,
+          endTime: draft.endTime,
+          status: draft.status,
+          note: draft.note,
+        ),
       );
       final currentDate = ref.read(selectedDateProvider);
       if (dateOnly(created.cardDate) == currentDate) {
@@ -163,8 +183,9 @@ class DailyCardsController extends AsyncNotifier<List<DayCard>> {
 
   Future<DayCard> updateCard(DayCard card) async {
     try {
+      final resolvedTagId = await _resolveTagId(card.tagId);
       final updated = await UpdateCard(ref.read(dailyCardRepositoryProvider))(
-        card,
+        card.copyWith(tagId: resolvedTagId),
       );
       final existing = state.value ?? const <DayCard>[];
       final currentDate = ref.read(selectedDateProvider);
@@ -209,6 +230,23 @@ class DailyCardsController extends AsyncNotifier<List<DayCard>> {
       state = AsyncData(sortCardsChronologically([...existing, copy]));
       _notifyCardsChanged();
       return copy;
+    } catch (e) {
+      throw mapErrorToFailure(e);
+    }
+  }
+
+  Future<int> copyCardsToSelectedDate(List<DayCard> cards) async {
+    final existing = state.value ?? const <DayCard>[];
+    final targetDate = ref.read(selectedDateProvider);
+    try {
+      final created = await CopyCardsToDate(
+        ref.read(dailyCardRepositoryProvider),
+      )(cards, targetDate: targetDate);
+      if (created.isNotEmpty) {
+        state = AsyncData(sortCardsChronologically([...existing, ...created]));
+        _notifyCardsChanged();
+      }
+      return created.length;
     } catch (e) {
       throw mapErrorToFailure(e);
     }
@@ -284,12 +322,28 @@ class CardTemplatesController extends AsyncNotifier<List<CardTemplate>> {
     );
   }
 
+  Future<String> _resolveTagId(String rawTagId) async {
+    if (rawTagId.trim().isNotEmpty) return rawTagId;
+    final untaggedId = await ref
+        .read(dailyCardRepositoryProvider)
+        .ensureUntaggedTagId();
+    if (ref.mounted) ref.invalidate(tagCatalogProvider);
+    return untaggedId;
+  }
+
   Future<CardTemplate> createTemplate(CardTemplateDraft draft) async {
     final existing = state.value ?? const <CardTemplate>[];
     try {
-      final created = await CreateCardTemplate(
-        ref.read(cardTemplateRepositoryProvider),
-      )(draft);
+      final resolvedTagId = await _resolveTagId(draft.tagId);
+      final created =
+          await CreateCardTemplate(ref.read(cardTemplateRepositoryProvider))(
+            CardTemplateDraft(
+              tagId: resolvedTagId,
+              title: draft.title,
+              defaultStart: draft.defaultStart,
+              defaultEnd: draft.defaultEnd,
+            ),
+          );
       state = AsyncData([...existing, created]);
       return created;
     } catch (e) {
@@ -300,9 +354,10 @@ class CardTemplatesController extends AsyncNotifier<List<CardTemplate>> {
   Future<CardTemplate> updateTemplate(CardTemplate template) async {
     final existing = state.value ?? const <CardTemplate>[];
     try {
+      final resolvedTagId = await _resolveTagId(template.tagId);
       final updated = await UpdateCardTemplate(
         ref.read(cardTemplateRepositoryProvider),
-      )(template);
+      )(template.copyWith(tagId: resolvedTagId));
       state = AsyncData([
         for (final t in existing) t.id == updated.id ? updated : t,
       ]);

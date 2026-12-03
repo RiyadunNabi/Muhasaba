@@ -148,20 +148,20 @@ class DuplicateCard {
   }
 }
 
-/// Copies all cards from the previous day onto [targetDate] with fresh
-/// `pending` status. Returns the created cards (empty if yesterday had none).
-class CopyPreviousDayPlan {
-  const CopyPreviousDayPlan(this._repo);
+/// Copies the chosen [sourceCards] onto [targetDate] with fresh `pending`
+/// status.
+class CopyCardsToDate {
+  const CopyCardsToDate(this._repo);
   final DailyCardRepository _repo;
 
-  Future<List<DayCard>> call(DateTime targetDate) async {
+  Future<List<DayCard>> call(
+    List<DayCard> sourceCards, {
+    required DateTime targetDate,
+  }) async {
+    if (sourceCards.isEmpty) return const [];
     final target = dateOnly(targetDate);
-    final previous = DateTime(target.year, target.month, target.day - 1);
-    final yesterdayCards = await _repo.fetchCardsForDate(previous);
-    if (yesterdayCards.isEmpty) return const [];
-
     final drafts = [
-      for (final card in sortCardsChronologically(yesterdayCards))
+      for (final card in sortCardsChronologically(sourceCards))
         CardDraft(
           tagId: card.tagId,
           templateId: card.templateId,
@@ -173,6 +173,20 @@ class CopyPreviousDayPlan {
         ),
     ];
     return _repo.createCards(drafts);
+  }
+}
+
+/// Copies all cards from the previous day onto [targetDate] with fresh
+/// `pending` status. Returns the created cards (empty if yesterday had none).
+class CopyPreviousDayPlan {
+  const CopyPreviousDayPlan(this._repo);
+  final DailyCardRepository _repo;
+
+  Future<List<DayCard>> call(DateTime targetDate) async {
+    final target = dateOnly(targetDate);
+    final previous = DateTime(target.year, target.month, target.day - 1);
+    final yesterdayCards = await _repo.fetchCardsForDate(previous);
+    return CopyCardsToDate(_repo)(yesterdayCards, targetDate: target);
   }
 }
 

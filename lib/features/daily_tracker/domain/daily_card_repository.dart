@@ -39,4 +39,8 @@ abstract interface class DailyCardRepository {
   Future<DayCard> updateStatus(String id, CardStatus status);
 
   Future<void> deleteCard(String id);
+
+  /// Finds (or creates if missing) the user's neutral top-level `Untagged` tag
+  /// so users can save cards without picking a tag.
+  Future<String> ensureUntaggedTagId();
 }
