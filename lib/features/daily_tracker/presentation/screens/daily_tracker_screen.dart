@@ -41,7 +41,26 @@ class DailyTrackerScreen extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('Muhasaba'),
         actions: [
-          if (dayViews.length > 1)
+          if (dayViews.length == 2)
+            () {
+              final nextView = dayViews.firstWhere(
+                (v) => v.id != activeView.id,
+                orElse: () => dayViews.first,
+              );
+              return IconButton(
+                tooltip: 'Switch to ${nextView.displayName}',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(nextView.icon),
+                onPressed: () {
+                  unawaited(
+                    ref
+                        .read(preferredDayViewProvider.notifier)
+                        .setPreferredView(nextView.id),
+                  );
+                },
+              );
+            }()
+          else if (dayViews.length > 2)
             PopupMenuButton<String>(
               tooltip: 'Switch day view',
               icon: Icon(activeView.icon),
@@ -69,11 +88,13 @@ class DailyTrackerScreen extends ConsumerWidget {
             ),
           IconButton(
             tooltip: 'Tags',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.label_outline_rounded),
             onPressed: () => unawaited(context.push(CoreRoutes.tags)),
           ),
           IconButton(
             tooltip: 'Copy previous plan',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.history_rounded),
             onPressed: () => unawaited(
               _openCopyPreviousPlan(context, selectedDate, allTags),
@@ -161,7 +182,7 @@ class DailyTrackerScreen extends ConsumerWidget {
                 },
               ),
               data: (cards) {
-                if (cards.isEmpty) {
+                if (cards.isEmpty && activeView.id == 'list') {
                   return RefreshIndicator(
                     onRefresh: () async {
                       ref.invalidate(tagCatalogProvider);

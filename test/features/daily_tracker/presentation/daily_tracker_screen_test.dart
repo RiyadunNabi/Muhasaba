@@ -292,4 +292,34 @@ void main() {
     expect(cardRepo.cards, isEmpty);
     expect(find.text('No cards planned'), findsOneWidget);
   });
+
+  testWidgets('switches between List view and 24h Clock view in one tap', (
+    tester,
+  ) async {
+    final repo = FakeDailyCardRepository([
+      DayCard(
+        id: 'c1',
+        tagId: 'study',
+        cardDate: today,
+        title: 'Algorithm Study',
+        startTime: const ClockTime(hour: 10, minute: 0),
+        endTime: const ClockTime(hour: 12, minute: 0),
+      ),
+    ]);
+
+    await tester.pumpWidget(_buildApp(cardRepo: repo));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Switch to 24h Clock'), findsOneWidget);
+    await tester.tap(find.byTooltip('Switch to 24h Clock'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Outer: Day (6 AM – 6 PM)'), findsOneWidget);
+    expect(find.byTooltip('Switch to List'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Switch to List'));
+    await tester.pumpAndSettle();
+
+    expect(find.byTooltip('Switch to 24h Clock'), findsOneWidget);
+  });
 }
