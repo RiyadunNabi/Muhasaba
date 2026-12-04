@@ -94,10 +94,36 @@ void main() {
       expect(pieces[1].end, closeTo(18.8, 0.001));
       expect(pieces[2].overpass, isFalse);
     });
+
+    test('continuousRangeForCard unwraps overnight spans for single centered titles', () {
+      final study = DayCard(
+        id: 'study',
+        tagId: 'study',
+        cardDate: day,
+        title: 'Study',
+        startTime: const ClockTime(hour: 9, minute: 0),
+        endTime: const ClockTime(hour: 12, minute: 0),
+      );
+      final studyRange = continuousRangeForCard(study)!;
+      expect(studyRange.startHour, closeTo(9.0, 0.001));
+      expect(studyRange.endHour, closeTo(12.0, 0.001));
+
+      final sleep = DayCard(
+        id: 'sleep',
+        tagId: 'sleeping',
+        cardDate: day,
+        title: 'Sleeping',
+        startTime: const ClockTime(hour: 23, minute: 30),
+        endTime: const ClockTime(hour: 5, minute: 0),
+      );
+      final sleepRange = continuousRangeForCard(sleep)!;
+      expect(sleepRange.startHour, closeTo(23.5, 0.001));
+      expect(sleepRange.endHour, closeTo(29.0, 0.001));
+    });
   });
 
   testWidgets(
-    'Clock24hDayView renders dial, legend, and selects cards on tap',
+    'Clock24hDayView renders large spoke dial without list and selects on ring tap',
     (tester) async {
       final cards = [
         DayCard(
@@ -116,7 +142,6 @@ void main() {
           startTime: const ClockTime(hour: 23, minute: 0),
           endTime: const ClockTime(hour: 5, minute: 0),
         ),
-        DayCard(id: 'c3', tagId: 'study', cardDate: day, title: 'Read notes'),
       ];
       final tags = TagTree(const [
         Tag(id: 'study', name: 'Study', color: '#3B82F6', icon: 'school'),
@@ -145,21 +170,41 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final dialFinder = find.byKey(const ValueKey('clock_24h_dial'));
+      expect(dialFinder, findsOneWidget);
+      final dialRect = tester.getRect(dialFinder);
+      expect(dialRect.width, greaterThanOrEqualTo(360));
+
+      // Legend is shown; old "Scheduled blocks" list is gone.
       expect(find.text('Outer: Day (6 AM – 6 PM)'), findsOneWidget);
       expect(find.text('Inner: Night (6 PM – 6 AM)'), findsOneWidget);
-      expect(find.text('9h'), findsOneWidget); // 3h study + 6h overnight sleep
-      expect(find.text('Deep Study'), findsOneWidget);
-      expect(find.text('Night Sleep'), findsOneWidget);
-      expect(find.text('Read notes'), findsOneWidget);
-      expect(find.text('Anytime'), findsWidgets);
+      expect(find.text('9h scheduled'), findsOneWidget);
+      expect(find.text('Scheduled blocks'), findsNothing);
 
-      // Tap legend item to select and highlight Deep Study in center & banner.
-      await tester.tap(find.text('Deep Study'));
+      // Tap directly on Deep Study's outer Day arc (10:30 AM).
+      final geo = Clock24hGeometry.forRadius(dialRect.width / 2.0);
+      final studyAngle = Clock24hGeometry.angleForHour(10.5);
+      final studyPoint = Offset(
+        dialRect.center.dx + geo.outerRadius * math.cos(studyAngle),
+        dialRect.center.dy + geo.outerRadius * math.sin(studyAngle),
+      );
+      await tester.tapAt(studyPoint);
       await tester.pumpAndSettle();
 
-      // Title now appears in center readout, selected banner, and legend tile.
-      expect(find.text('Deep Study'), findsNWidgets(3));
+      expect(find.text('Deep Study'), findsOneWidget);
       expect(find.byTooltip('Close selection'), findsOneWidget);
+
+      // Tap an empty outer Day slot (2:00 PM) → shows quick free-time prompt.
+      final freeAngle = Clock24hGeometry.angleForHour(14.0);
+      final freePoint = Offset(
+        dialRect.center.dx + geo.outerRadius * math.cos(freeAngle),
+        dialRect.center.dy + geo.outerRadius * math.sin(freeAngle),
+      );
+      await tester.tapAt(freePoint);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Free time on clock'), findsOneWidget);
+      expect(find.text('Add card'), findsOneWidget);
     },
   );
 }

@@ -105,12 +105,24 @@ void main() {
     // Profile bootstrap ran eagerly on entering the shell.
     expect(authRepo.ensureProfileCalls, 1);
 
-    // Bottom navigation renders the 4 registered feature tabs (Tags moved to
-    // Daily header).
+    // Bottom navigation renders all 5 registered feature tabs (Daily, Clock,
+    // Prayer, Habits, Stats; Tags moved to Daily header).
     expect(find.text('Daily'), findsOneWidget);
+    expect(find.text('Clock'), findsOneWidget);
     expect(find.text('Prayer'), findsOneWidget);
     expect(find.text('Habits'), findsOneWidget);
     expect(find.text('Stats'), findsOneWidget);
+
+    // Switch to the dedicated Clock tab right beside Daily.
+    await tester.tap(find.text('Clock'));
+    await tester.pumpAndSettle();
+    expect(find.text('24h Clock'), findsOneWidget);
+    expect(find.text('Outer: Day (6 AM – 6 PM)'), findsOneWidget);
+    expect(find.text('Scheduled blocks'), findsNothing);
+
+    // Switch back to Daily tab.
+    await tester.tap(find.text('Daily'));
+    await tester.pumpAndSettle();
 
     // Open Tags from Daily header action — default starter tags auto-seed.
     await tester.tap(find.byTooltip('Tags'));

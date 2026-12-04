@@ -11,7 +11,6 @@ import 'package:life_tracker/features/daily_tracker/domain/card_template.dart';
 import 'package:life_tracker/features/daily_tracker/domain/card_template_repository.dart';
 import 'package:life_tracker/features/daily_tracker/domain/daily_card_repository.dart';
 import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cases.dart';
-import 'package:life_tracker/features/daily_tracker/presentation/day_views/clock_view/clock_24h_day_view.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/day_view.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/list_view/list_day_view.dart';
 import 'package:life_tracker/shared/data/cards_revision_provider.dart';
@@ -28,10 +27,9 @@ final cardTemplateRepositoryProvider = Provider<CardTemplateRepository>((ref) {
   return SupabaseCardTemplateRepository(ref.watch(supabaseClientProvider));
 });
 
-/// Registered day view implementations. Add future views here without touching
-/// card data or backend logic.
+/// Registered day view implementations for the Daily tab.
 final dayViewsProvider = Provider<List<DayView>>(
-  (ref) => const [ListDayView(), Clock24hDayView()],
+  (ref) => const [ListDayView()],
 );
 
 /// Currently selected calendar day on the Daily Tracker screen.

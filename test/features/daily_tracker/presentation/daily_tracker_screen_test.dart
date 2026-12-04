@@ -7,6 +7,7 @@ import 'package:life_tracker/features/daily_tracker/data/auto_templates_store.da
 import 'package:life_tracker/features/daily_tracker/domain/card_template.dart';
 import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cases.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/providers/daily_tracker_providers.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/screens/clock_screen.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/screens/daily_tracker_screen.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
 import 'package:life_tracker/shared/domain/day_card.dart';
@@ -293,7 +294,7 @@ void main() {
     expect(find.text('No cards planned'), findsOneWidget);
   });
 
-  testWidgets('switches between List view and 24h Clock view in one tap', (
+  testWidgets('ClockScreen renders full 24h dial synced with selected date', (
     tester,
   ) async {
     final repo = FakeDailyCardRepository([
@@ -307,19 +308,36 @@ void main() {
       ),
     ]);
 
-    await tester.pumpWidget(_buildApp(cardRepo: repo));
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [
+          isSupabaseConfiguredProvider.overrideWithValue(false),
+          currentAuthUserProvider.overrideWithValue(_testUser),
+          tagCatalogProvider.overrideWith((ref) async => _tags),
+          dailyCardRepositoryProvider.overrideWithValue(repo),
+          cardTemplateRepositoryProvider.overrideWithValue(
+            FakeCardTemplateRepository(),
+          ),
+          autoTemplatesStoreProvider.overrideWithValue(
+            InMemoryAutoTemplatesStore(),
+          ),
+        ],
+        child: const MaterialApp(home: ClockScreen()),
+      ),
+    );
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Switch to 24h Clock'), findsOneWidget);
-    await tester.tap(find.byTooltip('Switch to 24h Clock'));
-    await tester.pumpAndSettle();
-
+    expect(find.text('24h Clock'), findsOneWidget);
+    expect(find.byKey(const ValueKey('clock_24h_dial')), findsOneWidget);
     expect(find.text('Outer: Day (6 AM – 6 PM)'), findsOneWidget);
-    expect(find.byTooltip('Switch to List'), findsOneWidget);
+    expect(find.text('2h scheduled'), findsOneWidget);
+    expect(find.text('Scheduled blocks'), findsNothing);
 
-    await tester.tap(find.byTooltip('Switch to List'));
+    // Stepping to previous day shows the jump-back Today pill.
+    await tester.tap(find.byTooltip('Previous day'));
     await tester.pumpAndSettle();
-
-    expect(find.byTooltip('Switch to 24h Clock'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('2h scheduled'), findsNothing);
   });
 }

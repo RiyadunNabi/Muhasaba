@@ -30,8 +30,9 @@ const _untaggedPalette = [
 /// - **Outer ring**: Daytime (`6 AM – 6 PM`)
 /// - **Inner ring**: Nighttime (`6 PM – 6 AM`)
 /// - Smooth over/under crossover at 6 o'clock
-/// - All 12 clock hour numbers (`12, 1, 2, …, 11`)
-/// - Every scheduled card spans its exact duration in one continuous solid color
+/// - Center-to-rim radial spokes marking all 12 hours + compact inner labels
+/// - Every scheduled card spans its exact duration in one continuous solid
+///   color with its title rendered directly along the arc
 class Clock24hDayView implements DayView {
   const Clock24hDayView();
 
@@ -245,330 +246,155 @@ class _Clock24hDayViewBodyState extends State<_Clock24hDayViewBody> {
       for (final c in widget.cards)
         if (c.startTime != null) c,
     ];
-    final untimedCards = [
-      for (final c in widget.cards)
-        if (c.startTime == null) c,
-    ];
-
     final totalMinutes = timedCards.fold<int>(
       0,
       (sum, c) => sum + (c.durationMinutes ?? 0),
     );
     final isToday = dateOnly(widget.date) == dateOnly(_now);
     final currentHour = isToday ? _now.hour + _now.minute / 60.0 : null;
-    final cardSurface = isDark ? const Color(0xFF141B28) : Colors.white;
+    final canvasBg = theme.scaffoldBackgroundColor;
 
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(12, 2, 12, 96),
-      children: [
-        Card(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 16, 12, 14),
-            child: Column(
-              children: [
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final dialSize = math
-                        .min(constraints.maxWidth, 316.0)
-                        .clamp(220.0, 316.0);
-                    final centerSize = dialSize * 0.40;
+    return LayoutBuilder(
+      builder: (context, viewport) {
+        final availWidth = viewport.maxWidth - 12.0;
+        final availHeight = viewport.hasBoundedHeight
+            ? viewport.maxHeight - 72.0
+            : 440.0;
+        final dialSize = math
+            .min(availWidth, math.min(availHeight, 440.0))
+            .clamp(240.0, 440.0);
 
-                    return Center(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTapUp: (details) => _handleDialTap(
-                          details.localPosition,
-                          dialSize,
-                          slices,
-                        ),
-                        child: SizedBox(
-                          width: dialSize,
-                          height: dialSize,
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              CustomPaint(
-                                size: Size.square(dialSize),
-                                painter: Clock24hPainter(
-                                  slices: slices,
-                                  canvasColor: cardSurface,
-                                  trackColor: isDark
-                                      ? const Color(0xFF1E283B)
-                                      : const Color(0xFFE8EEF5),
-                                  trackBorderColor: theme
-                                      .colorScheme
-                                      .outlineVariant
-                                      .withValues(alpha: 0.7),
-                                  majorLabelColor: theme.colorScheme.onSurface,
-                                  minorLabelColor:
-                                      theme.colorScheme.onSurfaceVariant,
-                                  tickColor: theme.colorScheme.outlineVariant,
-                                  nowIndicatorColor: theme.colorScheme.primary,
-                                  selectedCardId: _selectedCardId,
-                                  currentHour: currentHour,
-                                ),
-                              ),
-                              SizedBox(
-                                width: centerSize,
-                                child: _ClockCenterReadout(
-                                  selectedSlice: selectedSlice,
-                                  totalPlannedLabel: _formatDuration(
-                                    totalMinutes,
-                                  ),
-                                  timedCardCount: timedCards.length,
-                                  formatRange: _formatCardRange,
-                                  formatDuration: _formatDuration,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    );
-                  },
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(6, 4, 6, 96),
+          children: [
+            Center(
+              child: GestureDetector(
+                key: const ValueKey('clock_24h_dial'),
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (details) =>
+                    _handleDialTap(details.localPosition, dialSize, slices),
+                child: SizedBox(
+                  width: dialSize,
+                  height: dialSize,
+                  child: CustomPaint(
+                    size: Size.square(dialSize),
+                    painter: Clock24hPainter(
+                      slices: slices,
+                      canvasColor: canvasBg,
+                      trackColor: isDark
+                          ? const Color(0xFF1A2233)
+                          : const Color(0xFFE6ECF4),
+                      trackBorderColor: theme.colorScheme.outlineVariant
+                          .withValues(alpha: 0.75),
+                      majorSpokeColor: theme.colorScheme.onSurfaceVariant
+                          .withValues(alpha: isDark ? 0.55 : 0.48),
+                      minorSpokeColor: theme.colorScheme.outlineVariant
+                          .withValues(alpha: isDark ? 0.65 : 0.75),
+                      majorLabelColor: theme.colorScheme.onSurface,
+                      minorLabelColor: theme.colorScheme.onSurfaceVariant,
+                      nowIndicatorColor: theme.colorScheme.primary,
+                      selectedCardId: _selectedCardId,
+                      currentHour: currentHour,
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 14,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.center,
-                  children: [
+              ),
+            ),
+            const SizedBox(height: 10),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: [
+                  _RingLegendChip(
+                    icon: Icons.wb_sunny_outlined,
+                    color: theme.colorScheme.secondary,
+                    label: 'Outer: Day (6 AM – 6 PM)',
+                  ),
+                  const _RingLegendChip(
+                    icon: Icons.bedtime_outlined,
+                    color: Color(0xFF818CF8),
+                    label: 'Inner: Night (6 PM – 6 AM)',
+                  ),
+                  if (totalMinutes > 0)
                     _RingLegendChip(
-                      icon: Icons.wb_sunny_outlined,
-                      color: theme.colorScheme.secondary,
-                      label: 'Outer: Day (6 AM – 6 PM)',
+                      icon: Icons.timelapse_rounded,
+                      color: theme.colorScheme.primary,
+                      label: '${_formatDuration(totalMinutes)} scheduled',
                     ),
-                    const _RingLegendChip(
-                      icon: Icons.bedtime_outlined,
-                      color: Color(0xFF818CF8),
-                      label: 'Inner: Night (6 PM – 6 AM)',
+                ],
+              ),
+            ),
+            if (selectedSlice != null) ...[
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: _SelectedClockCardBanner(
+                  slice: selectedSlice,
+                  tagTree: widget.tagTree,
+                  rangeLabel: _formatCardRange(selectedSlice.card),
+                  durationLabel: selectedSlice.card.durationMinutes != null
+                      ? _formatDuration(selectedSlice.card.durationMinutes!)
+                      : null,
+                  onSetStatus: (status) =>
+                      widget.onSetStatus(selectedSlice.card, status),
+                  onEdit: () => widget.onEditCard(selectedSlice.card),
+                  onDuplicate: () => widget.onDuplicateCard(selectedSlice.card),
+                  onSaveAsTemplate: () =>
+                      widget.onSaveAsTemplate(selectedSlice.card),
+                  onDelete: () => widget.onDeleteCard(selectedSlice.card),
+                  onClose: () => setState(() => _selectedCardId = null),
+                ),
+              ),
+            ] else if (_tappedFreeSlot != null && widget.onTapGap != null) ...[
+              const SizedBox(height: 12),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.hourglass_empty_rounded,
+                      color: theme.colorScheme.primary,
                     ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (selectedSlice != null) ...[
-          const SizedBox(height: 10),
-          _SelectedClockCardBanner(
-            slice: selectedSlice,
-            tagTree: widget.tagTree,
-            rangeLabel: _formatCardRange(selectedSlice.card),
-            durationLabel: selectedSlice.card.durationMinutes != null
-                ? _formatDuration(selectedSlice.card.durationMinutes!)
-                : null,
-            onSetStatus: (status) =>
-                widget.onSetStatus(selectedSlice.card, status),
-            onEdit: () => widget.onEditCard(selectedSlice.card),
-            onDuplicate: () => widget.onDuplicateCard(selectedSlice.card),
-            onSaveAsTemplate: () => widget.onSaveAsTemplate(selectedSlice.card),
-            onDelete: () => widget.onDeleteCard(selectedSlice.card),
-            onClose: () => setState(() => _selectedCardId = null),
-          ),
-        ] else if (_tappedFreeSlot != null && widget.onTapGap != null) ...[
-          const SizedBox(height: 10),
-          Card(
-            margin: EdgeInsets.zero,
-            child: ListTile(
-              leading: Icon(
-                Icons.hourglass_empty_rounded,
-                color: theme.colorScheme.primary,
-              ),
-              title: const Text('Free time on clock'),
-              subtitle: Text(
-                '${_tappedFreeSlot!.start.to12HourString()} – '
-                '${_tappedFreeSlot!.end.to12HourString()}',
-              ),
-              trailing: FilledButton.tonalIcon(
-                onPressed: () {
-                  final slot = _tappedFreeSlot!;
-                  setState(() => _tappedFreeSlot = null);
-                  widget.onTapGap!(slot.start, slot.end);
-                },
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('Add card'),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 12),
-        if (timedCards.isEmpty && untimedCards.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-            child: Text(
-              'Tap anywhere on the 24h ring or press + New card to schedule your day.',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          )
-        else ...[
-          if (timedCards.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-              child: Text(
-                'Scheduled blocks',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
+                    title: const Text('Free time on clock'),
+                    subtitle: Text(
+                      '${_tappedFreeSlot!.start.to12HourString()} – '
+                      '${_tappedFreeSlot!.end.to12HourString()}',
+                    ),
+                    trailing: FilledButton.tonalIcon(
+                      onPressed: () {
+                        final slot = _tappedFreeSlot!;
+                        setState(() => _tappedFreeSlot = null);
+                        widget.onTapGap!(slot.start, slot.end);
+                      },
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add card'),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            for (final slice in slices) ...[
-              _ClockLegendTile(
-                card: slice.card,
-                color: slice.color,
-                tagTree: widget.tagTree,
-                selected: slice.card.id == _selectedCardId,
-                rangeLabel: _formatCardRange(slice.card),
-                durationLabel: slice.card.durationMinutes != null
-                    ? _formatDuration(slice.card.durationMinutes!)
-                    : null,
-                onTap: () => setState(() {
-                  _tappedFreeSlot = null;
-                  _selectedCardId = _selectedCardId == slice.card.id
-                      ? null
-                      : slice.card.id;
-                }),
-                onToggleDone: () => widget.onSetStatus(
-                  slice.card,
-                  slice.card.status == CardStatus.done
-                      ? CardStatus.pending
-                      : CardStatus.done,
+            ] else ...[
+              const SizedBox(height: 10),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text(
+                  timedCards.isEmpty
+                      ? 'Tap any hour on the ring or press + to schedule your day.'
+                      : 'Tap any colored block on the ring to inspect or update it.',
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
                 ),
-                onEdit: () => widget.onEditCard(slice.card),
               ),
-              const SizedBox(height: 6),
             ],
           ],
-          if (untimedCards.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 10, 4, 8),
-              child: Text(
-                'Anytime',
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            for (final card in untimedCards) ...[
-              _ClockLegendTile(
-                card: card,
-                color:
-                    parseHexColor(widget.tagTree.effectiveColor(card.tagId)) ??
-                    theme.colorScheme.outline,
-                tagTree: widget.tagTree,
-                selected: false,
-                rangeLabel: 'Anytime',
-                durationLabel: null,
-                onTap: () => widget.onEditCard(card),
-                onToggleDone: () => widget.onSetStatus(
-                  card,
-                  card.status == CardStatus.done
-                      ? CardStatus.pending
-                      : CardStatus.done,
-                ),
-                onEdit: () => widget.onEditCard(card),
-              ),
-              const SizedBox(height: 6),
-            ],
-          ],
-        ],
-      ],
-    );
-  }
-}
-
-class _ClockCenterReadout extends StatelessWidget {
-  const _ClockCenterReadout({
-    required this.selectedSlice,
-    required this.totalPlannedLabel,
-    required this.timedCardCount,
-    required this.formatRange,
-    required this.formatDuration,
-  });
-
-  final ClockCardSlice? selectedSlice;
-  final String totalPlannedLabel;
-  final int timedCardCount;
-  final String Function(DayCard) formatRange;
-  final String Function(int) formatDuration;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final slice = selectedSlice;
-    if (slice != null) {
-      final mins = slice.card.durationMinutes;
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 10,
-            height: 10,
-            decoration: BoxDecoration(
-              color: slice.color,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            slice.card.title,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            formatRange(slice.card),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-              fontSize: 10,
-            ),
-          ),
-          if (mins != null && mins > 0) ...[
-            const SizedBox(height: 2),
-            Text(
-              formatDuration(mins),
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: slice.color,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ],
-        ],
-      );
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          totalPlannedLabel,
-          style: theme.textTheme.titleLarge?.copyWith(
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          timedCardCount == 0
-              ? '24h clock'
-              : '$timedCardCount ${timedCardCount == 1 ? 'block' : 'blocks'}',
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -790,119 +616,6 @@ class _SelectedClockCardBanner extends StatelessWidget {
               ),
             ],
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ClockLegendTile extends StatelessWidget {
-  const _ClockLegendTile({
-    required this.card,
-    required this.color,
-    required this.tagTree,
-    required this.selected,
-    required this.rangeLabel,
-    required this.durationLabel,
-    required this.onTap,
-    required this.onToggleDone,
-    required this.onEdit,
-  });
-
-  final DayCard card;
-  final Color color;
-  final TagTree tagTree;
-  final bool selected;
-  final String rangeLabel;
-  final String? durationLabel;
-  final VoidCallback onTap;
-  final VoidCallback onToggleDone;
-  final VoidCallback onEdit;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDone = card.status == CardStatus.done;
-    final isSkipped = card.status == CardStatus.skipped;
-
-    return Card(
-      margin: EdgeInsets.zero,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: selected
-              ? color.withValues(alpha: 0.75)
-              : theme.colorScheme.outlineVariant,
-          width: selected ? 1.4 : 1.0,
-        ),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Row(
-            children: [
-              Container(
-                width: 10,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: isSkipped ? color.withValues(alpha: 0.4) : color,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      card.title,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        decoration: isDone ? TextDecoration.lineThrough : null,
-                        color: (isDone || isSkipped)
-                            ? theme.colorScheme.onSurfaceVariant
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      durationLabel != null
-                          ? '$rangeLabel ($durationLabel)'
-                          : rangeLabel,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                tooltip: isDone ? 'Mark pending' : 'Mark done',
-                visualDensity: VisualDensity.compact,
-                onPressed: onToggleDone,
-                icon: Icon(
-                  isDone
-                      ? Icons.check_circle_rounded
-                      : Icons.radio_button_unchecked_rounded,
-                  size: 20,
-                  color: isDone ? color : theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Edit',
-                visualDensity: VisualDensity.compact,
-                onPressed: onEdit,
-                icon: Icon(
-                  Icons.edit_outlined,
-                  size: 18,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

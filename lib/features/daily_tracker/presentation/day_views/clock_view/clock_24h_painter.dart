@@ -4,7 +4,7 @@ import 'package:life_tracker/features/daily_tracker/presentation/day_views/clock
 import 'package:life_tracker/shared/domain/day_card.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Render specification for one card's color and spans on the 24-hour clock.
+/// Render specification for one card's solid color and spans on the 24h clock.
 class ClockCardSlice {
   const ClockCardSlice({
     required this.card,
@@ -17,22 +17,24 @@ class ClockCardSlice {
   final List<ClockArcSpan> spans;
 }
 
-/// Paints the braided double-ring 24-hour clock:
-/// - Neutral empty-track double loop with smooth 6 o'clock crossover
+/// Paints the edge-to-edge braided double-ring 24-hour visual clock:
+/// - 12 radial hour spokes radiating from the center all the way to the outer
+///   rim (with compact hour labels `12, 1, …, 11` tucked inside the inner ring
+///   so zero space is wasted outside the dial)
+/// - Neutral empty-track double loop with smooth 6 o'clock over/under crossover
 /// - Every scheduled card in ONE continuous solid color along its exact arc
-/// - Crisp thin separators at card boundaries
-/// - Selected card highlight halo
-/// - Live current-time marker dot (when viewing Today)
-/// - All 12 clock hour numbers (`12, 1, 2, …, 11`) and tick marks around dial
+/// - Curved upright card titles painted directly on top of each card's ribbon
+/// - Selected card highlight and live current-time indicator dot
 class Clock24hPainter extends CustomPainter {
   const Clock24hPainter({
     required this.slices,
     required this.canvasColor,
     required this.trackColor,
     required this.trackBorderColor,
+    required this.majorSpokeColor,
+    required this.minorSpokeColor,
     required this.majorLabelColor,
     required this.minorLabelColor,
-    required this.tickColor,
     required this.nowIndicatorColor,
     this.selectedCardId,
     this.currentHour,
@@ -42,9 +44,10 @@ class Clock24hPainter extends CustomPainter {
   final Color canvasColor;
   final Color trackColor;
   final Color trackBorderColor;
+  final Color majorSpokeColor;
+  final Color minorSpokeColor;
   final Color majorLabelColor;
   final Color minorLabelColor;
-  final Color tickColor;
   final Color nowIndicatorColor;
   final String? selectedCardId;
   final double? currentHour;
@@ -70,8 +73,7 @@ class Clock24hPainter extends CustomPainter {
     final span = endHour - startHour;
     if (span <= 0) return path;
 
-    // ~12 samples per hour produces mathematically smooth curves on any DPI.
-    final steps = math.max(2, (span * 14).ceil());
+    final steps = math.max(2, (span * 16).ceil());
     for (var i = 0; i <= steps; i++) {
       final h = startHour + (span * i / steps);
       final pt = _pointAt(center, geo, h);
@@ -105,7 +107,7 @@ class Clock24hPainter extends CustomPainter {
   ) {
     final r = geo.radiusForHour(hour);
     final theta = Clock24hGeometry.angleForHour(hour);
-    final half = geo.bandWidth / 2.0 + 0.6;
+    final half = geo.bandWidth / 2.0 + 0.8;
     final p1 = Offset(
       center.dx + (r - half) * math.cos(theta),
       center.dy + (r - half) * math.sin(theta),
@@ -117,11 +119,279 @@ class Clock24hPainter extends CustomPainter {
     canvas.drawLine(p1, p2, cutPaint);
   }
 
+  /// Computes the approximate pixel arc length of the 24h curve between
+  /// [startHour] and [endHour].
+  double _arcLengthPx(
+    Offset center,
+    Clock24hGeometry geo,
+    double startHour,
+    double endHour,
+  ) {
+    final span = endHour - startHour;
+    if (span <= 0) return 0;
+    final steps = math.max(4, (span * 8).ceil());
+    var total = 0.0;
+    var prev = _pointAt(center, geo, startHour);
+    for (var i = 1; i <= steps; i++) {
+      final next = _pointAt(center, geo, startHour + span * i / steps);
+      total += (next - prev).distance;
+      prev = next;
+    }
+    return total;
+  }
+
+  /// Paints [slice.card.title] directly along the centerline of the card's
+  /// colored ribbon, automatically orienting text right-side-up on both the
+  /// top half and bottom half of the clock.
+  void _drawCardTitleOnArc(
+    Canvas canvas,
+    Offset center,
+    Clock24hGeometry geo,
+    ClockCardSlice slice, {
+    required bool overpassOnly,
+  }) {
+    final range = continuousRangeForCard(slice.card);
+    if (range == null) return;
+
+    final midHour = (range.startHour + range.endHour) / 2.0;
+    final midInOverpass = Clock24hGeometry.isOverpassHour(midHour);
+    if (midInOverpass != overpassOnly) return;
+
+    final rawTitle = slice.card.title.trim();
+    if (rawTitle.isEmpty) return;
+
+    final totalArcPx = _arcLengthPx(
+      center,
+      geo,
+      range.startHour,
+      range.endHour,
+    );
+    final maxWidth = totalArcPx - 10.0;
+    if (maxWidth < 20.0) return;
+
+    final isSkipped = slice.card.status == CardStatus.skipped;
+    final isBrightFill = slice.color.computeLuminance() > 0.42;
+    final baseTextColor = isBrightFill ? const Color(0xFF0B0F17) : Colors.white;
+    final textColor = isSkipped
+        ? baseTextColor.withValues(alpha: 0.72)
+        : baseTextColor;
+    final fontSize = (geo.bandWidth * 0.34).clamp(9.5, 13.0);
+
+    final style = TextStyle(
+      fontSize: fontSize,
+      fontWeight: FontWeight.w700,
+      color: textColor,
+      letterSpacing: 0.1,
+    );
+
+    // Trim with ellipsis if the title is wider than the card's colored arc
+    // (slicing by Unicode code points so emojis never split surrogate pairs).
+    var labelRunes = rawTitle.runes.toList();
+    List<TextPainter> layoutRunes(List<int> runes) => [
+      for (final rune in runes)
+        TextPainter(
+          text: TextSpan(text: String.fromCharCode(rune), style: style),
+          textDirection: TextDirection.ltr,
+        )..layout(),
+    ];
+
+    var charPainters = layoutRunes(labelRunes);
+    double sumWidth(List<TextPainter> list) =>
+        list.fold<double>(0.0, (s, p) => s + p.width);
+
+    const ellipsisRune = 0x2026; // '…'
+    while (sumWidth(charPainters) > maxWidth && labelRunes.length > 2) {
+      labelRunes = [
+        ...labelRunes.sublist(0, labelRunes.length - 2),
+        ellipsisRune,
+      ];
+      charPainters = layoutRunes(labelRunes);
+    }
+    final labelWidth = sumWidth(charPainters);
+    if (labelWidth > maxWidth) return;
+
+    // Determine whether the midpoint sits on the top or bottom half of the
+    // clock so text always reads left-to-right right-side-up.
+    final midTheta = Clock24hGeometry.angleForHour(midHour);
+    final bottomHalf = math.sin(midTheta) > 0.18;
+
+    // Convert pixel offsets along the curve into hour offsets using local speed.
+    final midR = geo.radiusForHour(midHour);
+    final pxPerHour = (2.0 * math.pi * midR) / 12.0;
+    if (pxPerHour <= 0) return;
+
+    final startOffsetPx = -labelWidth / 2.0;
+    var cursorPx = startOffsetPx;
+    const eps = 0.02;
+
+    for (final tp in charPainters) {
+      final charCenterPx = cursorPx + tp.width / 2.0;
+      // Top half advances clockwise (+h); bottom half advances counter-clockwise
+      // (-h) so characters read upright from left to right.
+      final hourAtChar = bottomHalf
+          ? midHour - (charCenterPx / pxPerHour)
+          : midHour + (charCenterPx / pxPerHour);
+
+      final pt = _pointAt(center, geo, hourAtChar);
+      final pBefore = _pointAt(center, geo, hourAtChar - eps);
+      final pAfter = _pointAt(center, geo, hourAtChar + eps);
+      var tangent = math.atan2(pAfter.dy - pBefore.dy, pAfter.dx - pBefore.dx);
+      if (bottomHalf) {
+        tangent += math.pi;
+      }
+
+      canvas.save();
+      canvas.translate(pt.dx, pt.dy);
+      canvas.rotate(tangent);
+      tp.paint(canvas, Offset(-tp.width / 2.0, -tp.height / 2.0));
+      canvas.restore();
+
+      cursorPx += tp.width;
+    }
+  }
+
+  /// Draws the 12 center-to-rim hour spokes (just like a segmented clock wheel)
+  /// plus compact hour numerals tucked inside the inner ring.
+  void _drawHourSpokesAndInnerNumbers(
+    Canvas canvas,
+    Offset center,
+    Clock24hGeometry geo,
+  ) {
+    final outerRim = geo.outerEdgeRadius;
+    final labelRadius = (geo.innerHoleRadius - 14.0).clamp(
+      geo.innerHoleRadius * 0.62,
+      geo.innerHoleRadius - 10.0,
+    );
+
+    // Subtle concentric border around the inner wheel and outer rim.
+    final wheelRimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2
+      ..color = minorSpokeColor;
+    canvas.drawCircle(center, geo.innerHoleRadius, wheelRimPaint);
+
+    // 12 radial spokes radiating straight from center to the inner ring edge
+    // (the full-span hairline continuation across bands is drawn after cards
+    // so hour divisions stay subtly visible across every block too!).
+    for (var h = 1; h <= 12; h++) {
+      final isMajor = h % 3 == 0;
+      final theta = Clock24hGeometry.angleForHour(h.toDouble());
+      final cosT = math.cos(theta);
+      final sinT = math.sin(theta);
+
+      final spokePaint = Paint()
+        ..color = isMajor ? majorSpokeColor : minorSpokeColor
+        ..strokeWidth = isMajor ? 1.5 : 0.9
+        ..strokeCap = StrokeCap.round;
+
+      // Spoke from center all the way to the outer rim underneath the rings.
+      canvas.drawLine(
+        center,
+        Offset(center.dx + outerRim * cosT, center.dy + outerRim * sinT),
+        spokePaint,
+      );
+
+      // Compact hour numeral sitting cleanly beside its spoke just inside the
+      // inner ring with a small canvas halo so the spoke never strikes through
+      // the digits.
+      final tp = TextPainter(
+        text: TextSpan(
+          text: '$h',
+          style: TextStyle(
+            fontSize: isMajor ? 12.0 : 10.0,
+            fontWeight: isMajor ? FontWeight.w700 : FontWeight.w600,
+            color: isMajor ? majorLabelColor : minorLabelColor,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+
+      final labelCenter = Offset(
+        center.dx + labelRadius * cosT,
+        center.dy + labelRadius * sinT,
+      );
+
+      // Clean circular backdrop so the number sits crisply over its spoke.
+      canvas.drawCircle(
+        labelCenter,
+        math.max(tp.width, tp.height) * 0.62,
+        Paint()..color = canvasColor,
+      );
+
+      tp.paint(
+        canvas,
+        Offset(
+          labelCenter.dx - tp.width / 2.0,
+          labelCenter.dy - tp.height / 2.0,
+        ),
+      );
+    }
+
+    // Crisp central hub dot where all 12 hour spokes meet.
+    canvas.drawCircle(center, 3.8, Paint()..color = majorSpokeColor);
+  }
+
+  /// Draws subtle translucent hour division hairlines across the rings so every
+  /// hour boundary remains readable even across long multi-hour colored cards.
+  void _drawBandHourMarks(
+    Canvas canvas,
+    Offset center,
+    Clock24hGeometry geo, {
+    required bool overpassOnly,
+  }) {
+    final outerInner = geo.outerRadius - geo.bandWidth / 2.0;
+    final outerOuter = geo.outerRadius + geo.bandWidth / 2.0;
+    final innerInner = geo.innerRadius - geo.bandWidth / 2.0;
+    final innerOuter = geo.innerRadius + geo.bandWidth / 2.0;
+
+    for (var h = 1; h <= 12; h++) {
+      final isSix = h == 6;
+      if (isSix != overpassOnly) continue;
+
+      final isMajor = h % 3 == 0;
+      final theta = Clock24hGeometry.angleForHour(h.toDouble());
+      final cosT = math.cos(theta);
+      final sinT = math.sin(theta);
+
+      final markPaint = Paint()
+        ..color = canvasColor.withValues(alpha: isMajor ? 0.34 : 0.22)
+        ..strokeWidth = isMajor ? 1.3 : 0.9;
+
+      if (isSix) {
+        final midR = (geo.outerRadius + geo.innerRadius) / 2.0;
+        final r1 = midR - geo.bandWidth / 2.0;
+        final r2 = midR + geo.bandWidth / 2.0;
+        canvas.drawLine(
+          Offset(center.dx + r1 * cosT, center.dy + r1 * sinT),
+          Offset(center.dx + r2 * cosT, center.dy + r2 * sinT),
+          markPaint,
+        );
+      } else {
+        canvas.drawLine(
+          Offset(center.dx + innerInner * cosT, center.dy + innerInner * sinT),
+          Offset(center.dx + innerOuter * cosT, center.dy + innerOuter * sinT),
+          markPaint,
+        );
+        canvas.drawLine(
+          Offset(center.dx + outerInner * cosT, center.dy + outerInner * sinT),
+          Offset(center.dx + outerOuter * cosT, center.dy + outerOuter * sinT),
+          markPaint,
+        );
+      }
+    }
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2.0, size.height / 2.0);
     final clockRadius = math.min(size.width, size.height) / 2.0;
     final geo = Clock24hGeometry.forRadius(clockRadius);
+
+    // -------------------------------------------------------------------------
+    // Pass 0: Center-to-rim 12-hour spoke wheel + compact inner hour numerals.
+    // -------------------------------------------------------------------------
+    _drawHourSpokesAndInnerNumbers(canvas, center, geo);
 
     final baseTrackPaint = Paint()
       ..style = PaintingStyle.stroke
@@ -132,21 +402,21 @@ class Clock24hPainter extends CustomPainter {
 
     final trackEdgePaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = geo.bandWidth + 1.6
+      ..strokeWidth = geo.bandWidth + 1.8
       ..strokeCap = StrokeCap.butt
       ..strokeJoin = StrokeJoin.round
       ..color = trackBorderColor;
 
     final bridgeHaloPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = geo.bandWidth + 5.5
+      ..strokeWidth = geo.bandWidth + 6.0
       ..strokeCap = StrokeCap.butt
       ..strokeJoin = StrokeJoin.round
       ..color = canvasColor;
 
     final cutPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.8
+      ..strokeWidth = 2.0
       ..color = canvasColor;
 
     // -------------------------------------------------------------------------
@@ -159,14 +429,14 @@ class Clock24hPainter extends CustomPainter {
     _strokeSpan(canvas, center, geo, 18.75, 24.0, baseTrackPaint);
 
     // -------------------------------------------------------------------------
-    // Pass 2: Under-layer card ribbons (all segments outside [17.2, 18.8]).
+    // Pass 2: Under-layer card ribbons + subtle hour marks + card titles.
     // -------------------------------------------------------------------------
     for (final slice in slices) {
       final isSkipped = slice.card.status == CardStatus.skipped;
       final isSelected = slice.card.id == selectedCardId;
       final cardPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = isSelected ? geo.bandWidth + 3.0 : geo.bandWidth
+        ..strokeWidth = isSelected ? geo.bandWidth + 3.5 : geo.bandWidth
         ..strokeCap = StrokeCap.butt
         ..strokeJoin = StrokeJoin.round
         ..color = isSkipped ? slice.color.withValues(alpha: 0.42) : slice.color;
@@ -174,7 +444,6 @@ class Clock24hPainter extends CustomPainter {
       for (final span in slice.spans) {
         for (final piece in splitForOverpass(span.startHour, span.endHour)) {
           if (!piece.overpass) {
-            // Tiny overlap into the overpass seam prevents subpixel hairline gaps.
             final segEnd = piece.end == 17.2
                 ? math.min(span.endHour, 17.26)
                 : piece.end;
@@ -187,7 +456,8 @@ class Clock24hPainter extends CustomPainter {
       }
     }
 
-    // Draw subtle boundary cuts for under-layer card starts/ends.
+    _drawBandHourMarks(canvas, center, geo, overpassOnly: false);
+
     for (final slice in slices) {
       for (final span in slice.spans) {
         if (!Clock24hGeometry.isOverpassHour(span.startHour) &&
@@ -201,9 +471,12 @@ class Clock24hPainter extends CustomPainter {
       }
     }
 
+    for (final slice in slices) {
+      _drawCardTitleOnArc(canvas, center, geo, slice, overpassOnly: false);
+    }
+
     // -------------------------------------------------------------------------
-    // Pass 3: 6 o'clock evening over-pass bridge halo + track + over-layer
-    // card ribbons (5:12 PM .. 6:48 PM crosses cleanly OVER 5..7 AM!).
+    // Pass 3: 6 o'clock evening over-pass bridge + ribbons + card titles.
     // -------------------------------------------------------------------------
     _strokeSpan(canvas, center, geo, 17.32, 18.68, bridgeHaloPaint);
     _strokeSpan(canvas, center, geo, 17.2, 18.8, trackEdgePaint);
@@ -214,7 +487,7 @@ class Clock24hPainter extends CustomPainter {
       final isSelected = slice.card.id == selectedCardId;
       final cardPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = isSelected ? geo.bandWidth + 3.0 : geo.bandWidth
+        ..strokeWidth = isSelected ? geo.bandWidth + 3.5 : geo.bandWidth
         ..strokeCap = StrokeCap.butt
         ..strokeJoin = StrokeJoin.round
         ..color = isSkipped ? slice.color.withValues(alpha: 0.42) : slice.color;
@@ -228,6 +501,8 @@ class Clock24hPainter extends CustomPainter {
       }
     }
 
+    _drawBandHourMarks(canvas, center, geo, overpassOnly: true);
+
     for (final slice in slices) {
       for (final span in slice.spans) {
         if (Clock24hGeometry.isOverpassHour(span.startHour)) {
@@ -239,70 +514,20 @@ class Clock24hPainter extends CustomPainter {
       }
     }
 
+    for (final slice in slices) {
+      _drawCardTitleOnArc(canvas, center, geo, slice, overpassOnly: true);
+    }
+
     // -------------------------------------------------------------------------
     // Pass 4: Live current-time indicator dot on the ring (when viewing Today).
     // -------------------------------------------------------------------------
     if (currentHour != null) {
       final pt = _pointAt(center, geo, currentHour!);
-      canvas.drawCircle(pt, geo.bandWidth * 0.42, Paint()..color = canvasColor);
+      canvas.drawCircle(pt, geo.bandWidth * 0.28, Paint()..color = canvasColor);
       canvas.drawCircle(
         pt,
-        geo.bandWidth * 0.28,
+        geo.bandWidth * 0.19,
         Paint()..color = nowIndicatorColor,
-      );
-    }
-
-    // -------------------------------------------------------------------------
-    // Pass 5: All 12 clock hour ticks and numbers (12, 1, 2, …, 11).
-    // -------------------------------------------------------------------------
-    final tickInnerMajor = clockRadius * 0.818;
-    final tickOuterMajor = clockRadius * 0.862;
-    final tickInnerMinor = clockRadius * 0.824;
-    final tickOuterMinor = clockRadius * 0.854;
-    final labelRadius = clockRadius * 0.935;
-
-    for (var h = 1; h <= 12; h++) {
-      final isMajor = h % 3 == 0;
-      final theta = Clock24hGeometry.angleForHour(h.toDouble());
-      final cosT = math.cos(theta);
-      final sinT = math.sin(theta);
-
-      final tPaint = Paint()
-        ..color = isMajor ? majorLabelColor : tickColor
-        ..strokeWidth = isMajor ? 2.0 : 1.3
-        ..strokeCap = StrokeCap.round;
-
-      final rIn = isMajor ? tickInnerMajor : tickInnerMinor;
-      final rOut = isMajor ? tickOuterMajor : tickOuterMinor;
-      canvas.drawLine(
-        Offset(center.dx + rIn * cosT, center.dy + rIn * sinT),
-        Offset(center.dx + rOut * cosT, center.dy + rOut * sinT),
-        tPaint,
-      );
-
-      final tp = TextPainter(
-        text: TextSpan(
-          text: '$h',
-          style: TextStyle(
-            fontSize: isMajor ? 14 : 11.5,
-            fontWeight: isMajor ? FontWeight.w700 : FontWeight.w600,
-            color: isMajor ? majorLabelColor : minorLabelColor,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-
-      final labelCenter = Offset(
-        center.dx + labelRadius * cosT,
-        center.dy + labelRadius * sinT,
-      );
-      tp.paint(
-        canvas,
-        Offset(
-          labelCenter.dx - tp.width / 2.0,
-          labelCenter.dy - tp.height / 2.0,
-        ),
       );
     }
   }

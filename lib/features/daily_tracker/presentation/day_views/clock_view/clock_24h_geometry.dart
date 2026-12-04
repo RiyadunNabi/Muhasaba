@@ -10,7 +10,8 @@ import 'package:life_tracker/shared/domain/day_card.dart';
 ///   `5:00 PM – 7:00 PM` through `6:00 PM` at the bottom, crossing cleanly over
 ///   the morning strand).
 /// - All 12 clock hour positions (`12, 1, 2, …, 11`) follow standard clockwise
-///   analog clock angles (`12` at top = `-π/2`).
+///   analog clock angles (`12` at top = `-π/2`) and are denoted by radial
+///   spokes from the center so the rings fill almost the entire dial width.
 class Clock24hGeometry {
   const Clock24hGeometry({
     required this.outerRadius,
@@ -18,20 +19,27 @@ class Clock24hGeometry {
     required this.bandWidth,
   });
 
-  /// Creates well-proportioned ring radii for a square dial of [clockRadius]
-  /// (`size / 2`), leaving space around the perimeter for all 12 hour ticks
-  /// and labels.
+  /// Creates large edge-to-edge ring proportions for a square dial of
+  /// [clockRadius] (`size / 2`). With hour spokes drawn from the center and
+  /// compact hour numbers tucked inside the inner circle, nearly 96% of the
+  /// canvas radius is dedicated to the clock itself.
   factory Clock24hGeometry.forRadius(double clockRadius) {
     return Clock24hGeometry(
-      outerRadius: clockRadius * 0.72,
-      innerRadius: clockRadius * 0.50,
-      bandWidth: clockRadius * 0.145,
+      outerRadius: clockRadius * 0.85,
+      innerRadius: clockRadius * 0.57,
+      bandWidth: clockRadius * 0.20,
     );
   }
 
   final double outerRadius;
   final double innerRadius;
   final double bandWidth;
+
+  /// Outer rim radius of the outer ring.
+  double get outerEdgeRadius => outerRadius + bandWidth / 2.0;
+
+  /// Inner rim radius of the inner ring (border of the central spoke wheel).
+  double get innerHoleRadius => innerRadius - bandWidth / 2.0;
 
   /// Normalizes any hour value into `[0, 24)`.
   static double normalizeHour(double hour) {
@@ -76,7 +84,7 @@ class Clock24hGeometry {
     return innerRadius;
   }
 
-  /// Whether [hour] lies on the evening over-pass strand (`5:00 PM – 7:00 PM`)
+  /// Whether [hour] lies on the evening over-pass strand (`5:12 PM – 6:48 PM`)
   /// that visually crosses over the morning strand at 6 o'clock.
   static bool isOverpassHour(double hour) {
     final h = normalizeHour(hour);
@@ -102,12 +110,12 @@ class Clock24hGeometry {
     final pmHour = hour12 + 12.0; // [12, 24)
     final amDist = (distanceFromCenter - radiusForHour(amHour)).abs();
     final pmDist = (distanceFromCenter - radiusForHour(pmHour)).abs();
-    final maxHitDist = bandWidth * 0.85;
+    final maxHitDist = bandWidth * 0.72;
 
     if (amDist > maxHitDist && pmDist > maxHitDist) return null;
 
     // Right at the 6 o'clock crossover, prefer the visually top evening strand.
-    if ((amDist - pmDist).abs() < 3.0 && isOverpassHour(pmHour)) {
+    if ((amDist - pmDist).abs() < 4.0 && isOverpassHour(pmHour)) {
       return pmHour;
     }
     return amDist < pmDist ? amHour : pmHour;
@@ -164,6 +172,27 @@ List<ClockArcSpan> clockSpansForCard(DayCard card) {
     ClockArcSpan(card: card, startHour: startH, endHour: 24.0),
     if (endH > 0) ClockArcSpan(card: card, startHour: 0.0, endHour: endH),
   ];
+}
+
+/// Returns the continuous unwrapped `[startHour, endHour]` interval (where
+/// overnight cards have `endHour > 24.0`, e.g. `[23.5, 29.0]`) used to center
+/// a card's title cleanly once across its entire arc.
+({double startHour, double endHour})? continuousRangeForCard(DayCard card) {
+  final start = card.startTime;
+  if (start == null) return null;
+  final startH = Clock24hGeometry.hoursOf(start);
+  final end = card.endTime;
+  if (end == null) {
+    return (startHour: startH, endHour: startH + 1.0 / 3.0);
+  }
+  final endH = Clock24hGeometry.hoursOf(end);
+  if (endH == startH) {
+    return (startHour: startH, endHour: startH + 0.2);
+  }
+  if (endH > startH) {
+    return (startHour: startH, endHour: endH);
+  }
+  return (startHour: startH, endHour: endH + 24.0);
 }
 
 /// Splits a continuous `[startHour, endHour]` span into pieces classified by

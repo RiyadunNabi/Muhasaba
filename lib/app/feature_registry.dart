@@ -15,6 +15,7 @@ import 'package:life_tracker/features/tags/tags_feature.dart';
 const List<AppFeature> featureRegistry = [
   AuthFeature(appName: AppConfig.appName, appTagline: AppConfig.appTagline),
   DailyTrackerFeature(),
+  DailyClockFeature(),
   TagsFeature(),
   PrayerFeature(),
   HabitsFeature(),
