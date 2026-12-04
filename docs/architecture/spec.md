@@ -1,256 +1,260 @@
-# Muhasaba: Life Tracker App Project Spec (v0.8 Draft)
+# Muhasaba — Project Specification (v1.2)
 
-> Source of truth for product scope. Implementation decisions that refine this
-> spec are recorded in [`docs/adr/`](../adr/).
+> **Status:** Current (reflects implemented codebase as of commit `78800af`)  
+> **App Name:** Muhasaba (`life_tracker` / Android ID `com.riyad.lifetracker`, `v1.0.0+1`)  
+> **Architecture Decisions:** Recorded in [`docs/adr/`](../adr/)  
+> **Database Schema:** Versioned in [`supabase/migrations/`](../../supabase/migrations/)
 
-## 1. Vision
-A personal, online-only Android app to plan each day as a set of custom cards, tick them off, and see statistics over time. All data lives in an online database; the app reads and writes to it directly, with no local database. Built to grow: new features will be added later without rewrites.
+---
 
-## 2. Goals and Non-Goals
-**Goals**
-- Fully user-customizable (cards, tags, sub-tags, habits) from inside the app, with no code changes needed.
-- Online-only: the cloud database is the single source of truth, with no local database and no sync logic.
-- Clean, scalable, professional architecture.
+## 1. Vision & Scope
 
-**Non-Goals (for v1)**
-- Social features (sharing, friends), iOS release, web dashboard, reminders and notifications.
+**Muhasaba** is a personal, cloud-backed Android life-tracker app built with Flutter and Supabase. Users plan each day as timed or anytime cards, track daily schedules via an hourly timeline or a 24-hour braided visual clock, schedule and track the 5 daily prayers with astronomical waqt windows, quit bad habits with live abstinence timers and milestone tracking, and inspect time/completion analytics across custom hierarchical tags.
 
-## 3. Tech Stack
-| Layer | Choice | Why |
+### Core Goals
+- **Fully customizable in-app:** Tags, nested sub-tags, templates, recurring daily cards, prayer schedules, and habits are all user data—no code changes required.
+- **Online-first cloud truth:** Supabase PostgreSQL (with strict Row Level Security) is the single source of truth for all user data; no local SQLite database or sync engine. Lightweight device preferences (`ThemeMode`, one-time default-tag seed flag, and recurring auto-template flags) use `SharedPreferences`.
+- **Modular, pluggable architecture:** Feature-first clean architecture with an Open/Closed `AppFeature` registry and pluggable `DayView` / `PrayerTimeProvider` interfaces.
+
+### Out of Scope (Current Version)
+- Social/sharing features, iOS/Web releases, push notifications/reminders, and offline write queueing.
+
+---
+
+## 2. Tech Stack
+
+| Layer | Technology | Version / Notes |
 |---|---|---|
-| App | Flutter (Dart) | One codebase, great for Android, strong ecosystem |
-| State management | Riverpod | Testable, scalable |
-| Backend | Supabase (PostgreSQL, Auth, Row Level Security) | Real SQL, free tier, built-in auth |
-| Auth | Supabase Auth with Google Sign-In | Multi-user ready, no password handling |
-| Realtime | Supabase Realtime (optional) | Live updates across devices |
-| Navigation | go_router | Standard |
-| Charts | fl_chart | Stats views |
+| Framework | Flutter & Dart | Dart SDK `^3.14.0`, `material_ui: ^1.1.0` |
+| State Management | Riverpod | `flutter_riverpod: ^3.5.0` (`Notifier` / `AsyncNotifier`) |
+| Navigation | GoRouter | `go_router: ^18.1.4` (`StatefulShellRoute.indexedStack`) |
+| Backend & Auth | Supabase | `supabase_flutter: ^2.18.3` (PostgreSQL `muhasaba` schema + RLS) |
+| Sign-In | Native Google Sign-In | `google_sign_in: ^7.2.0` + Supabase ID-token exchange (ADR-0005) |
+| Charts | fl_chart | `fl_chart: ^1.3.2` (Stats breakdowns & habit streak history) |
+| Location | Geolocator | `geolocator: ^14.1.2` (GPS auto prayer calculation) |
+| Local UI Prefs | SharedPreferences | `shared_preferences: ^2.5.6` (Theme, seed marker, auto-templates) |
+| Formatting | intl | `intl: ^0.20.3` |
+
+---
+
+## 3. Navigation & Visual Design System
+
+### Bottom Navigation Shell (5 Tabs)
+Registered declaratively in [`lib/app/feature_registry.dart`](../../lib/app/feature_registry.dart):
+
+| Order | Tab | Route | Feature Class | Purpose |
+|---|---|---|---|---|
+| 1 | **Daily** | `/today` | `DailyTrackerFeature` | Hourly timeline (default) + Card List toggle |
+| 2 | **Clock** | `/clock` | `DailyClockFeature` | Dedicated full-size 24h braided visual clock |
+| 3 | **Prayer** | `/prayer` | `PrayerFeature` | Waqt windows, manual perform-time scheduler, heatmap & streaks |
+| 4 | **Habits** | `/habits` | `HabitsFeature` | Quit-bad-habit cards, live timers, milestones & relapse history |
+| 5 | **Stats** | `/stats` | `StatsFeature` | Daily / Weekly / Monthly completion & tag time analytics |
+
+### Secondary & Top-Level Routes
+- `/login` — Google Sign-In screen (`AuthFeature`)
+- `/tags` — Tags & sub-tags manager (`TagsFeature`, launched from Daily & Clock AppBars)
+- `/settings` — Settings hub (`Appearance` theme toggle + dynamic feature entries)
+- `/settings/account` — User profile, timezone, preferred day view, sign out
+- `/settings/templates` — Reusable & auto-recurring card templates manager
+- `/settings/prayer` — Manual / Auto prayer calculation settings
+- `/habits/:habitId` — Habit detail, stats summary, streak history chart & relapse log
+
+### Theme (`AppTheme`)
+- Material 3 with **System / Light / Dark** switcher persisted locally (`ThemeModeNotifier`).
+- **Dark palette:** Obsidian-slate scaffold (`#0B0F17`), elevated slate cards (`#141B28`), emerald primary (`#2DD4A0`), warm amber secondary (`#F5B041`), coral-rose tertiary (`#F44E66`).
+- **Light palette:** Clean alabaster scaffold (`#F4F6FA`), crisp white cards, emerald primary (`#059669`), amber secondary (`#D97706`), rose tertiary (`#E11D48`).
+
+---
 
 ## 4. Features
 
-### 4.1 Daily Tracker (core)
-- Each day has a list of **cards**.
-- A card has: title, start time, end time, tag, optional sub-tag, optional note, status (pending/done/skipped).
-- Workflow: the night before, create next day's cards. During the day, tick them off.
-- Quick tools: duplicate card, copy yesterday's plan, reusable **card templates** (e.g. Breakfast 7:00 to 7:30) with an "Add from templates" button. Auto-adding templates to every day can come later.
-- The day view is **pluggable**: several view modes show the same cards, and the user switches between them.
-  - **v1:** List/timeline sorted by time.
-  - **Future:** Spiral clock (a mosquito-coil style spiral where time runs along the coil and each card is a colored arc by its tag), circular 24h clock, Kanban, etc.
-  - The chosen view is saved as a user setting (`profiles.preferred_day_view`).
-  - Adding a new view must not touch card data or backend logic, only a new widget.
+### 4.1 Daily Tracker (`/today`)
+- **Top Hero Dashboard Card:** Displays the selected weekday, date (tap to open date picker), relative badge (`Today`, `Yesterday`, `Tomorrow`, `Xd ago`), live local clock (`h:mm:ss AM/PM`), day-stepping buttons (`<` / `>` / `Today`), and an integrated daily completion progress bar (`done / total`, skipped count, `%`).
+- **Card Model (`DayCard`):** `title`, optional `startTime` and `endTime`, `tagId` (defaults to `Untagged` if none selected), optional `templateId`, `status` (`pending | done | skipped`), optional `note` (supports structured `Waqt: <start> – <end>` line + extra user notes), and `completedAt`.
+- **Overnight Card Support:** Cards where `endTime < startTime` (e.g. `11:30 PM – 5:00 AM (+1d)`) are supported natively in forms, duration calculations, timeline rendering, and the 24h clock.
+- **Pluggable Day Views (`DayView`):**
+  1. **Hourly Timeline (`timeline`, default):**
+     - Compact 24-hour vertical grid (`48 px/hour`, `12:00 AM` through `11:00 PM`, ~10–11 hours visible per screen) with crisp hour lines and subtle half-hour guides.
+     - Cards position proportionally at exact start time, pack colliding/overlapping cards cleanly into side-by-side columns, and preserve `Waqt:` windows on compact prayer cards.
+     - Live current-time indicator line when viewing Today.
+     - Tap any empty hour slot to create a card pre-filled for that hour; swipe right to toggle Done, swipe left to toggle Skipped.
+     - Collapsible **Anytime** tray pinned above the grid for untimed cards; compact inline quick-action banner on empty days (`Copy previous plan`, `Add from templates`).
+  2. **Card List (`cards_list`, 1-tap toggle in Daily AppBar):**
+     - Chronological card list with proportional diagonal-hatched free-time gap blocks between timed cards (tap any gap to schedule into it), swipe Done/Skip gestures, and an `Anytime` section.
+- **Planning Tools:**
+  - **Copy previous plan:** Pick any earlier date (quick chips + date picker) and copy the entire day or individually checked cards to the selected date.
+  - **Card Templates (`/settings/templates`):** Create/edit/delete reusable templates, save any card as a template, bulk-add via "Add from templates", and toggle **Auto-add daily** per template so recurring cards expand automatically once per morning on Today (`AutoTemplatesStore`).
+  - **Collapsible Tag Picker:** Shows top-level tags collapsed by default with expand toggles for nested sub-tags, plus an `Untagged` option.
 
-### 4.2 Tags and Sub-tags (fully customizable)
-- User creates, edits, archives and colors tags (e.g. Eating, Study, Prayer).
-- Sub-tags are nested under a tag (Study → Coding → Algorithms; Prayer → Asr).
-- Arbitrary depth is supported by a self-referencing table.
+### 4.2 24-Hour Visual Clock (`/clock`)
+- Dedicated bottom-navigation tab (`ClockScreen`) synchronized with `selectedDateProvider` and `dailyCardsControllerProvider`.
+- **Braided Double-Ring Geometry (`Clock24hGeometry`):**
+  - **Outer ring:** Daytime (`6:00 AM – 6:00 PM`).
+  - **Inner ring:** Nighttime (`6:00 PM – 6:00 AM`).
+  - Smooth cosine over/under crossover at 6 o'clock (evening `5:12 PM – 6:48 PM` bridges cleanly over morning `5:00 AM – 7:00 AM`).
+  - Edge-to-edge dial sizing (up to `440 px`, responsively capped to viewport height in landscape).
+- **Radial Hour Spokes & Labels (`Clock24hPainter`):**
+  - 12 radial spokes extending from the center hub to the outer rim, translucent hour hairlines across bands, and compact `12, 1–11` numerals tucked inside the inner circle.
+- **Solid Card Ribbons & Adaptive Titles:**
+  - Each scheduled card spans its exact duration in one continuous solid color (tag color, or deterministic palette color for untagged cards); overnight cards wrap seamlessly across midnight without a seam.
+  - **Long/medium blocks:** Upright curved text along the arc centerline (auto-flipped right-side-up on the bottom half, auto-contrasted dark/white ink, Unicode-rune-safe ellipsis truncation).
+  - **Short/narrow blocks (e.g. 15–30 min prayer cards):** Automatically rotate **radially across the band thickness** with adaptive font scaling so `Fajr`, `Dhuhr`, `Asr`, `Maghrib`, and `Isha` titles remain visible and legible.
+- **Interactive Inspection:**
+  - Tap any colored block on either ring (polar hit-testing) to open a contextual action banner (Done/Pending, Edit, Skip, Duplicate, Save as template, Delete).
+  - Tap any empty spot on the ring to schedule a 1-hour slot at that time.
+  - Live current-time indicator dot on Today; no redundant "Scheduled blocks" list beneath the dial.
 
-### 4.3 Prayer Tracker
-- Prayer cards appear in the Daily Tracker like any other card, using the Prayer tag and sub-tags Fajr, Dhuhr, Asr, Maghrib and Isha.
-- **Prayer times are a manual setting for now** (the user sets the time for each prayer). A "Generate today's prayer cards" button creates the 5 cards from these settings.
-- **Extensible to auto times**: the app reads times through a `PrayerTimeProvider` interface. `ManualPrayerTimeProvider` is used now; an `AutoPrayerTimeProvider` (location and calculation method) can be added later without changing the rest of the app.
-- A separate **Prayer section** shows statistics, computed from existing cards (no duplicate data):
-  - Did I complete all 5 prayers today?
-  - Calendar heatmap (full, partial, missed)
-  - Current streak, longest streak, missed count, per-prayer completion rate
+### 4.3 Tags & Sub-tags (`/tags`)
+- Arbitrary-depth hierarchical tags backed by a self-referencing `parent_id` with a PostgreSQL recursive cycle-prevention trigger.
+- Custom hex color, icon picker (all Prayer tags use the `mosque` icon), collapse/expand sub-tag rows, and soft archiving (`is_archived`).
+- **Auto-seeded Starter Tags (`DefaultTagsCatalog` & `DefaultTagsSeeder`):** Automatically seeds 12 everyday tags once per signed-in user via `SharedPreferences`:
+  - `Study` (`Coding`, `Reading`, `Classes`), `Sleeping`, `Power Nap`, `Eating` (`Breakfast`, `Lunch`, `Dinner`), `Prayer` (`Fajr`, `Dhuhr`, `Asr`, `Maghrib`, `Isha`), `Exercise`, `Work`, `Quran`, `Family`, `Break`, `Commute`, `Personal Care`.
+  - Missing starter presets can also be added individually or in one tap from the Tags screen.
+- **Untagged System Tag:** Creating a card without picking a tag resolves automatically to a hidden system `Untagged` tag so `cards.tag_id` remains referentially sound.
 
-### 4.4 Habit Tracker (quit bad habits)
-- Create a habit to abstain from (e.g. Scrolling Facebook) with a start date and time.
-- Live timer shows days, hours, minutes and seconds since the start.
-- **Relapse**: resets the timer, but the finished streak is saved permanently.
-- Stats: current streak, best streak, average streak, relapse count, streak history chart.
+### 4.4 Prayer Tracker (`/prayer`, `/settings/prayer`)
+- **`PrayerTimeProvider` Interface:**
+  - `ManualPrayerTimeProvider` — user-configured start times + default duration.
+  - `AutoPrayerTimeProvider` + pure-Dart astronomical `PrayerTimeCalculator`:
+    - **8 Calculation Methods:** Karachi (South Asia / Bangladesh), Muslim World League, ISNA, Umm al-Qura (Makkah), Egyptian General Authority, MUIS (Singapore / Malaysia), Dubai, Diyanet (Turkey).
+    - **Asr Madhab:** Hanafi (`2×` shadow) and Shafi'i / Maliki / Hanbali (`1×` shadow), stored as `<method>:<madhab>` in `prayer_settings.calc_method`.
+    - **Location Input:** One-tap GPS via `geolocator`, 11 built-in city presets (`Dhaka`, `Chattogram`, `Sylhet`, `Rajshahi`, `Khulna`, `Makkah`, `Madinah`, `Dubai`, `Kuala Lumpur`, `London`, `New York`), or manual latitude/longitude.
+- **Waqt Windows & Manual Performing-Time Scheduler:**
+  - Displays full **start → end waqt window** for every prayer plus **Sunrise** (`Fajr → Sunrise`, `Dhuhr → Asr`, `Asr → Maghrib`, `Maghrib → Isha`, `Isha → Fajr`).
+  - Users manually select the exact time/duration they plan to perform each prayer inside its waqt window; generated Daily cards store both the chosen performing time (`start_time`/`end_time`) and a `Waqt: <start> – <end>` badge in `note`.
+- **Prayer Statistics (zero duplicate tables):**
+  - Computed directly from `cards` linked to the `Prayer` tag subtree: today's 5/5 completion status, monthly calendar heatmap (full / partial / missed), current streak, longest streak, missed count, and per-prayer completion rates.
 
-### 4.5 Statistics (general)
-- Time spent per tag and sub-tag (daily, weekly, monthly).
-- Completion rate of cards.
+### 4.5 Habit Tracker (`/habits`, `/habits/:habitId`)
+- Tracks bad habits the user commits to quit (`"I commit to quit:"` header, coral `#F44E66` infinity icon and accent).
+- **Live Abstinence Timer:** Computed client-side from `current_start_at` and ticks every second (`Xd Xh Xm Xs`).
+- **Milestone Progress Bar (`HabitMilestone`):** Automatically targets the next milestone on the ladder (`1, 3, 7, 14, 30, 50, 90, 120, 180, 365, 500, 730, 1000` days, then yearly) with a segmented coral progress bar and percentage readout.
+- **Relapse Logging & Detail Analytics:** Logging a relapse saves the finished streak permanently in `habit_streaks` (with optional note) and resets `current_start_at`. Detail view shows current streak, best streak, average streak, relapse count, and an `fl_chart` streak history chart. Supports archiving/unarchiving.
 
-### 4.6 Authentication and Multi-user
-- Login with Google (Supabase Auth). Each user has their own private data.
-- Isolation is enforced in the database with Row Level Security, not only in the app.
+### 4.6 General Statistics (`/stats`)
+- Segmented **Daily / Weekly / Monthly** period selector with previous/next stepping and tap-to-reset Today.
+- Toggle between **All scheduled** vs **Completed only** time.
+- Card completion rate summary (`done`, `pending`, `skipped`) and tag time distribution with interactive expandable sub-tag breakdowns (`fl_chart`).
 
-## 5. Data Model
-The implemented schema is [`supabase/migrations/`](../../supabase/migrations/).
+### 4.7 Authentication & Multi-User Isolation (`/login`, `/settings/account`)
+- Native Google Sign-In exchanging ID token + nonce with Supabase Auth (ADR-0005).
+- Eager profile bootstrap (`ensureProfile`) on entering the authenticated shell.
+- Full multi-user isolation enforced at the PostgreSQL layer via RLS policies and composite `(id, user_id)` foreign keys.
 
-```
-Table profiles {
-  id uuid [pk]  // = auth.users.id
-  display_name text
-  timezone text
-  preferred_day_view text [default: 'list']  // list | spiral_clock | ...
-  created_at timestamptz
-}
+---
 
-Table tags {
-  id uuid [pk]
-  user_id uuid [ref: > profiles.id]
-  parent_id uuid [ref: > tags.id, null]  // null = top-level tag
-  name text [not null]
-  color text
-  icon text
-  is_archived boolean [default: false]
-  updated_at timestamptz
-}
+## 5. Data Model & Storage
 
-Table card_templates {
-  id uuid [pk]
-  user_id uuid [ref: > profiles.id]
-  tag_id uuid [ref: > tags.id]
-  title text [not null]
-  default_start time
-  default_end time
-  updated_at timestamptz
-}
+### 5.1 Cloud Database (`muhasaba` Schema in Supabase PostgreSQL)
+Defined in [`supabase/migrations/20261129000000_init_muhasaba_schema.sql`](../../supabase/migrations/20261129000000_init_muhasaba_schema.sql).
 
-Table cards {
-  id uuid [pk]
-  user_id uuid [ref: > profiles.id]
-  tag_id uuid [ref: > tags.id]
-  template_id uuid [ref: > card_templates.id, null]
-  card_date date [not null]
-  title text [not null]
-  start_time time
-  end_time time
-  status text [default: 'pending']  // pending | done | skipped
-  note text
-  completed_at timestamptz
-  updated_at timestamptz
-}
+| Table | Key Columns | Constraints & Triggers |
+|---|---|---|
+| `muhasaba.profiles` | `id (pk = auth.users.id)`, `display_name`, `timezone`, `preferred_day_view` (`timeline` / `cards_list`), `created_at`, `updated_at` | RLS `id = auth.uid()`; `set_updated_at` trigger |
+| `muhasaba.tags` | `id`, `user_id`, `parent_id` (nullable self-FK), `name` (1–60), `color` (`#RRGGBB`), `icon`, `is_archived` | `UNIQUE (id, user_id)`, composite parent FK, `tags_prevent_cycle` recursive trigger |
+| `muhasaba.card_templates` | `id`, `user_id`, `tag_id`, `title` (1–120), `default_start`, `default_end` | `UNIQUE (id, user_id)`, composite tag FK |
+| `muhasaba.cards` | `id`, `user_id`, `tag_id`, `template_id`, `card_date`, `title` (1–120), `start_time`, `end_time`, `status` (`pending\|done\|skipped`), `note`, `completed_at` | Index `(user_id, card_date)`, composite tag/template FKs, `cards_sync_completed_at` trigger |
+| `muhasaba.prayer_settings` | `user_id (pk)`, `mode` (`manual\|auto`), `fajr_time`..`isha_time`, `default_duration_min` (1–240), `latitude`, `longitude`, `calc_method` (`<method>:<madhab>`) | Lat `[-90, 90]`, Lng `[-180, 180]` |
+| `muhasaba.habits` | `id`, `user_id`, `name` (1–80), `current_start_at`, `is_archived` | `UNIQUE (id, user_id)`, index `(user_id)` |
+| `muhasaba.habit_streaks` | `id`, `habit_id`, `user_id`, `started_at`, `ended_at`, `note` | `ended_at >= started_at`, composite habit FK (`on delete cascade`) |
 
-Table prayer_settings {
-  user_id uuid [pk, ref: - profiles.id]
-  mode text [default: 'manual']  // manual | auto (future)
-  fajr_time time
-  dhuhr_time time
-  asr_time time
-  maghrib_time time
-  isha_time time
-  default_duration_min int [default: 20]
-  latitude numeric [null]  // used only when mode = auto
-  longitude numeric [null]
-  calc_method text [null]
-  updated_at timestamptz
-}
+All 7 tables enable RLS (`authenticated` role only; `anon` has zero access) and auto-maintain `updated_at`.
 
-Table habits {
-  id uuid [pk]
-  user_id uuid [ref: > profiles.id]
-  name text [not null]
-  current_start_at timestamptz [not null]
-  is_archived boolean [default: false]
-  updated_at timestamptz
-}
+### 5.2 Device-Local Preferences (`SharedPreferences`)
+No domain records are stored locally—only 3 lightweight per-device/per-user preference stores (each behind an interface with an in-memory test double):
+1. `ThemeModeStore` — selected `ThemeMode` (`system | light | dark`).
+2. `DefaultTagSeedStore` — tracks whether starter default tags have already been auto-seeded for a `userId`.
+3. `AutoTemplatesStore` — stores which `card_templates.id` are enabled for daily auto-add and which template IDs have already been expanded for today's `YYYY-MM-DD` date.
 
-Table habit_streaks {
-  id uuid [pk]
-  habit_id uuid [ref: > habits.id]
-  user_id uuid [ref: > profiles.id]
-  started_at timestamptz [not null]
-  ended_at timestamptz [not null]  // set on relapse
-  note text
-  updated_at timestamptz
-}
-```
+---
 
-Notes:
-- `user_id` columns reference `auth.users(id)` directly, so one login works across all apps in the shared project. The app creates the user's `profiles` row on first login. Composite foreign keys `(id, user_id)` stop a row from pointing at another user's data.
-- All Muhasaba tables live in their own `muhasaba` schema (not `public`), inside a shared Supabase project that can host other apps in their own schemas. The `muhasaba` schema must be added to the project's exposed schemas, and the Flutter client is configured to use it.
-- Prayer stats are queries over `cards` filtered by the Prayer tag, so there is no separate prayer table.
-- Every table has `updated_at` for auditing. Deletes are normal deletes; use `is_archived` where history matters.
-- Row Level Security on every table: `user_id = auth.uid()`.
+## 6. Architecture & Folder Structure
 
-## 6. Data Access Strategy (online-only)
-1. The Supabase client is created once in `core/network/` and exposed as a Riverpod provider. The app talks to Supabase through repositories (one per feature).
-2. Riverpod providers hold data in memory while the app is open; nothing is persisted on the device except the login session.
-3. Every screen handles loading, error and retry states.
-4. Optional: Supabase Realtime so changes on one device appear on another.
-5. The habit timer needs no extra data. It is computed on the device from `current_start_at`, so it keeps ticking smoothly.
+Feature-first Clean Architecture (`data/` → `domain/` ← `presentation/`):
 
-## 7. Architecture and Folder Structure
-Feature-first, with clean architecture layers inside each feature. Every feature has the same shape (`data/`, `domain/`, `presentation/`), but folders are created only when needed.
-
-```
+```text
 lib/
-├── main.dart                   # calls bootstrap(), then runs the app
-├── bootstrap.dart              # async init (Supabase.initialize, provider observers)
+├── main.dart
+├── bootstrap.dart
 ├── app/
 │   ├── app.dart
-│   ├── app_config.dart         # app name and app-wide constants
-│   ├── feature_registry.dart   # list of all AppFeature (only place that imports every feature)
-│   ├── router/
-│   └── theme/
-├── core/                       # must never import features/
-│   ├── constants/
-│   ├── errors/
-│   ├── extensions/
-│   ├── feature/                # AppFeature interface
-│   ├── network/                # Supabase client provider, connectivity
-│   └── utils/
-├── shared/
-│   ├── domain/                 # cross-feature entities only: Tag, DayCard (no logic)
-│   └── widgets/
+│   ├── app_config.dart             # AppConfig.appName ('Muhasaba')
+│   ├── feature_registry.dart       # Single file importing all AppFeatures
+│   ├── router/                     # app_router.dart, app_shell.dart, settings_screen.dart
+│   └── theme/                      # app_theme.dart, theme_mode_provider.dart
+├── core/                           # Never imports features/ or app/
+│   ├── constants/                  # env_config.dart, route_paths.dart
+│   ├── errors/                     # failure.dart, error_mapper.dart
+│   ├── extensions/                 # color_extensions.dart
+│   ├── feature/                    # app_feature.dart (AppFeature plugin contract)
+│   ├── network/                    # auth_session.dart, supabase_provider.dart
+│   └── utils/                      # app_provider_observer.dart
+├── shared/                         # Cross-feature entities & widgets only
+│   ├── data/                       # cards_revision_provider, default_tags_seeder, tag_catalog_provider
+│   ├── domain/                     # day_card.dart, tag.dart, tag_tree.dart, default_tags.dart
+│   └── widgets/                    # async_state_view, collapsible_tag_picker, settings_action_button, tag_icons
 └── features/
-    ├── auth/
-    ├── daily_tracker/
-    │   ├── data/
-    │   ├── domain/
+    ├── auth/                       # Google Sign-In, profile bootstrap, account settings
+    ├── daily_tracker/              # DailyTrackerFeature + DailyClockFeature
+    │   ├── data/                   # Supabase repos, DTOs, AutoTemplatesStore
+    │   ├── domain/                 # Repositories, CardTemplate, use cases
     │   └── presentation/
-    │       ├── day_views/      # one folder per view mode
+    │       ├── day_views/
+    │       │   ├── day_view.dart
+    │       │   ├── timeline_view/  # timeline_day_view.dart (default hourly panel)
+    │       │   ├── list_view/      # list_day_view.dart (card list + time gaps)
+    │       │   └── clock_view/     # clock_24h_geometry, clock_24h_painter, clock_24h_day_view
     │       ├── providers/
-    │       ├── screens/
-    │       └── widgets/
-    ├── tags/
-    ├── prayer/
-    ├── habits/
-    └── stats/
+    │       ├── screens/            # daily_tracker_screen, clock_screen, templates_screen
+    │       └── widgets/            # card_form_sheet, copy_previous_plan_sheet, templates_sheets
+    ├── tags/                       # Hierarchical tag CRUD & quick-add defaults
+    ├── prayer/                     # Manual + Auto astronomical provider, waqt scheduler, stats
+    ├── habits/                     # Abstinence timer, milestones, relapse history
+    └── stats/                      # Daily/Weekly/Monthly tag & completion analytics
 ```
 
-**Dependency rules** (enforced by `test/architecture/dependency_rules_test.dart`)
-- `core/` and `shared/` never import `features/`.
-- A feature never imports another feature's internals; cross-feature entities live in `shared/domain/`.
-- Only `app/feature_registry.dart` may import every feature.
-- `domain/` never imports `data/` or Flutter UI code.
+### Enforced Dependency Rules
+Verified automatically in [`test/architecture/dependency_rules_test.dart`](../../test/architecture/dependency_rules_test.dart):
+1. `core/` and `shared/` never import `features/` or `app/`.
+2. Features never import other features or `app/`.
+3. Only `app/feature_registry.dart` imports feature entry points.
+4. `domain/` never imports `data/`, `presentation/`, Flutter UI, Riverpod, or Supabase.
 
-## 8. Non-Functional Requirements
-- **Online-only**: needs internet; show clear loading, error and retry states when offline.
-- **Scalability**: new features are added as new folders under `features/`.
-- **Quality**: lint rules enforced, unit tests for use cases, CI on every push.
-- **Security**: RLS on every table, secrets never committed (use `.env` or `--dart-define`).
-- **Performance**: day view loads in under 1 s on a normal connection.
+### Architecture Decision Records
+- [`0001-online-only-supabase.md`](../adr/0001-online-only-supabase.md) — Online-only with Supabase as single source of truth
+- [`0002-shared-project-schema-per-app.md`](../adr/0002-shared-project-schema-per-app.md) — Shared Supabase project, isolated `muhasaba` schema
+- [`0003-feature-registry.md`](../adr/0003-feature-registry.md) — Open/Closed `AppFeature` registry
+- [`0004-card-most-specific-tag.md`](../adr/0004-card-most-specific-tag.md) — Cards store only their most specific tag ID
+- [`0005-native-google-sign-in.md`](../adr/0005-native-google-sign-in.md) — Native Google Sign-In + Supabase ID-token login
 
-## 9. Milestones
-1. **M0**: Repo setup, Supabase project, auth, CI, folder skeleton
-2. **M1**: Tags and sub-tags CRUD (connected to Supabase)
-3. **M2**: Daily tracker (cards, templates, tick, day view)
-4. **M3**: Loading, error and retry states (no-internet handling)
-5. **M4**: Prayer stats
-6. **M5**: Habit tracker (timer, relapse, history)
-7. **M6**: General stats and polish
+---
 
-## 10. Decisions and Future Extensions
-**Decided**
-- Backend project: one shared Supabase project (e.g. `riyad-apps-hub`, Mumbai region), one schema per app
-- App name: **Muhasaba** (working name; may change, see section 11)
-- Login: Google only
-- Prayer times: manual setting for now
-- No reminders or notifications in v1
-- Overnight cards (crossing midnight): not handled in v1
-- Templates: manual "Add from templates" button in v1
+## 7. Quality, Testing & Release Build
 
-**Kept extensible for later**
-- Auto prayer times via `PrayerTimeProvider`
-- Auto-adding templates to each day
-- Daily budget tracking (income and expenses per day), to be added as a new feature module
-- More day views (spiral clock, circular clock). The spiral's lap length (12h or 24h) will be decided when it is built.
+### Automated Verification
+- **Formatting:** `dart format --output=none --set-exit-if-changed lib test`
+- **Static Analysis:** `dart analyze --fatal-infos` (0 warnings / 0 infos)
+- **Test Suite:** **106 passing unit, architecture, and widget tests** across 21 test files covering every feature, DTO, use case, router flow, prayer calculator, 24h clock geometry/painter, hourly timeline layout, and dependency rules.
+- **CI:** GitHub Actions workflow in [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml).
 
-## 11. Design Principles for Change
-Everything in this spec is allowed to change, so the design must make change cheap.
+### Build & Secrets Policy
+- Secrets (`env.json`, `android/key.properties`, `*.jks`) are git-ignored and never committed.
+- Signed release split-ABI Android APK build:
+  ```bash
+  flutter build apk --release --split-per-abi --dart-define-from-file=env.json
+  ```
+- Device install/update (ARM64):
+  ```bash
+  adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+  ```
 
-1. **Rename in one place.** The display name lives in `AppConfig.appName` and the Android app label resource. The internal code name and package ID stay neutral (`life_tracker`, `com.riyad.lifetracker`), because the package ID is the one thing that is painful to change after publishing.
-2. **User-facing things are data, not code.** Tags, sub-tags, templates, habits and prayer times are database rows, so changing them never needs a code change.
-3. **Depend on interfaces, not implementations.** Repositories, `PrayerTimeProvider` and `DayView` are all interfaces, so an implementation can be swapped without touching its users.
-4. **Add a feature = add a folder.** A new feature lives in its own folder under `features/` and is registered in one place.
-   - Each feature implements an `AppFeature` interface (id, routes, navigation item, optional settings page). The `AppFeature` interface lives in `core/feature/`; the `featureRegistry` list lives in `app/feature_registry.dart`. The app shell loops over that list.
-   - Example: Budget tracking later = new `features/budget/` folder + new migration + one registry line. Nothing else changes.
-5. **Remove a feature = delete its folder** and its one registration line.
-6. **Database changes only through versioned migrations** in `supabase/migrations/`. Prefer additive changes.
-7. **Record decisions** as short notes in `docs/adr/`.
-8. **Safety net:** unit tests for use cases and CI on every push.
+---
+
+## 8. Potential Next Extensions
+
+Designed to plug in cleanly without rewriting existing modules:
+1. **Reminders & Adhan / Card Notifications:** Local scheduled notifications before prayer waqt starts or upcoming timed cards.
+2. **Daily Budget / Expense Module:** New `lib/features/budget/` folder + additive Supabase migration + 1 line in `featureRegistry`.
+3. **Home-Screen Widgets:** Android glance widget showing next prayer waqt / current card / daily progress.
+4. **Data Export / Backup:** JSON or CSV export of cards, prayer history, and habit streaks.
+5. **Cross-Platform Targets:** Web or iOS builds using the same Supabase backend and Riverpod state layer.
