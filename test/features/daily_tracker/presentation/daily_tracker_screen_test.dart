@@ -340,4 +340,40 @@ void main() {
     expect(find.text('Today'), findsOneWidget);
     expect(find.text('2h scheduled'), findsNothing);
   });
+
+  testWidgets(
+    'DailyTrackerScreen opens on Hourly Timeline by default and toggles to Card List',
+    (tester) async {
+      final repo = FakeDailyCardRepository([
+        DayCard(
+          id: 'p-fajr',
+          tagId: 'study',
+          cardDate: today,
+          title: 'Fajr',
+          startTime: const ClockTime(hour: 5, minute: 15),
+          endTime: const ClockTime(hour: 5, minute: 35),
+        ),
+      ]);
+
+      await tester.pumpWidget(_buildApp(cardRepo: repo));
+      await tester.pumpAndSettle();
+
+      // Default Daily view is the Hourly Timeline showing hour rows.
+      expect(find.text('05:00 AM'), findsOneWidget);
+      expect(find.text('06:00 AM'), findsOneWidget);
+      expect(find.text('Fajr'), findsOneWidget);
+      expect(find.byTooltip('Switch to Card List'), findsOneWidget);
+
+      // One-tap toggle switches to Card List and back to Hourly Timeline.
+      await tester.tap(find.byTooltip('Switch to Card List'));
+      await tester.pumpAndSettle();
+      expect(find.text('05:00 AM'), findsNothing);
+      expect(find.text('Fajr'), findsOneWidget);
+      expect(find.byTooltip('Switch to Hourly Timeline'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Switch to Hourly Timeline'));
+      await tester.pumpAndSettle();
+      expect(find.text('05:00 AM'), findsOneWidget);
+    },
+  );
 }

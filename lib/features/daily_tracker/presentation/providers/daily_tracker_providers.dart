@@ -13,6 +13,7 @@ import 'package:life_tracker/features/daily_tracker/domain/daily_card_repository
 import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cases.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/day_view.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/list_view/list_day_view.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/day_views/timeline_view/timeline_day_view.dart';
 import 'package:life_tracker/shared/data/cards_revision_provider.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
 import 'package:life_tracker/shared/domain/day_card.dart';
@@ -27,9 +28,10 @@ final cardTemplateRepositoryProvider = Provider<CardTemplateRepository>((ref) {
   return SupabaseCardTemplateRepository(ref.watch(supabaseClientProvider));
 });
 
-/// Registered day view implementations for the Daily tab.
+/// Registered day view implementations for the Daily tab (Hourly Timeline is
+/// the default; Card List stays one tap away in the Daily AppBar).
 final dayViewsProvider = Provider<List<DayView>>(
-  (ref) => const [ListDayView()],
+  (ref) => const [TimelineDayView(), ListDayView()],
 );
 
 /// Currently selected calendar day on the Daily Tracker screen.
@@ -51,7 +53,7 @@ final selectedDateProvider = NotifierProvider<SelectedDateNotifier, DateTime>(
   SelectedDateNotifier.new,
 );
 
-/// Persisted `profiles.preferred_day_view` id (default `'list'`).
+/// Persisted `profiles.preferred_day_view` id (default `'timeline'`).
 class PreferredDayViewNotifier extends Notifier<String> {
   @override
   String build() {
@@ -78,7 +80,7 @@ class PreferredDayViewNotifier extends Notifier<String> {
         }),
       );
     }
-    return 'list';
+    return 'timeline';
   }
 
   Future<void> setPreferredView(String viewId) async {

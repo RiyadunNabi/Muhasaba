@@ -4,6 +4,36 @@ import 'package:life_tracker/features/daily_tracker/presentation/day_views/clock
 import 'package:life_tracker/shared/domain/day_card.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// Placement mode selected for painting a card's title onto its clock ribbon.
+enum ClockTitleMode { curvedNormal, curvedCompact, radial }
+
+/// Chooses the clearest way to fit a card's title onto its ribbon based on
+/// the available tangential arc length versus radial band thickness.
+///
+/// Long blocks use curved tangential text; narrow blocks like 15–30 minute
+/// prayer cards rotate radially across the band thickness so titles stay
+/// visible and crisp instead of being hidden.
+ClockTitleMode chooseClockTitleMode({
+  required double normalTitleWidth,
+  required double compactTitleWidth,
+  required double totalArcPx,
+  required double bandWidth,
+}) {
+  final tangentialBudget = totalArcPx - 8.0;
+  final radialBudget = bandWidth - 4.0;
+
+  if (tangentialBudget >= 20.0 && normalTitleWidth <= tangentialBudget) {
+    return ClockTitleMode.curvedNormal;
+  }
+  if (tangentialBudget >= 20.0 && compactTitleWidth <= tangentialBudget) {
+    return ClockTitleMode.curvedCompact;
+  }
+  if (radialBudget > tangentialBudget || totalArcPx < 36.0) {
+    return ClockTitleMode.radial;
+  }
+  return ClockTitleMode.curvedNormal;
+}
+
 /// Render specification for one card's solid color and spans on the 24h clock.
 class ClockCardSlice {
   const ClockCardSlice({
@@ -140,9 +170,10 @@ class Clock24hPainter extends CustomPainter {
     return total;
   }
 
-  /// Paints [slice.card.title] directly along the centerline of the card's
-  /// colored ribbon, automatically orienting text right-side-up on both the
-  /// top half and bottom half of the clock.
+  /// Paints [slice.card.title] directly onto the card's colored ribbon:
+  /// - Wide arcs use curved upright text along the ribbon centerline.
+  /// - Short/narrow arcs (such as 15–30 minute prayer cards) shrink or rotate
+  ///   radially across the band thickness so titles remain visible and legible.
   void _drawCardTitleOnArc(
     Canvas canvas,
     Offset center,
@@ -166,8 +197,7 @@ class Clock24hPainter extends CustomPainter {
       range.startHour,
       range.endHour,
     );
-    final maxWidth = totalArcPx - 10.0;
-    if (maxWidth < 20.0) return;
+    if (totalArcPx < 3.0) return;
 
     final isSkipped = slice.card.status == CardStatus.skipped;
     final isBrightFill = slice.color.computeLuminance() > 0.42;
@@ -175,7 +205,50 @@ class Clock24hPainter extends CustomPainter {
     final textColor = isSkipped
         ? baseTextColor.withValues(alpha: 0.72)
         : baseTextColor;
-    final fontSize = (geo.bandWidth * 0.34).clamp(9.5, 13.0);
+
+    final normalFont = (geo.bandWidth * 0.34).clamp(9.5, 13.0);
+    final compactFont = (geo.bandWidth * 0.25).clamp(8.0, 10.0);
+
+    double measureWidth(String text, double fontSize) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.1,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      return tp.width;
+    }
+
+    final mode = chooseClockTitleMode(
+      normalTitleWidth: measureWidth(rawTitle, normalFont),
+      compactTitleWidth: measureWidth(rawTitle, compactFont),
+      totalArcPx: totalArcPx,
+      bandWidth: geo.bandWidth,
+    );
+
+    if (mode == ClockTitleMode.radial) {
+      _drawRadialCardTitle(
+        canvas,
+        center,
+        geo,
+        midHour: midHour,
+        rawTitle: rawTitle,
+        totalArcPx: totalArcPx,
+        textColor: textColor,
+      );
+      return;
+    }
+
+    final fontSize = mode == ClockTitleMode.curvedCompact
+        ? compactFont
+        : normalFont;
+    final maxWidth = totalArcPx - 8.0;
+    if (maxWidth < 16.0) return;
 
     final style = TextStyle(
       fontSize: fontSize,
@@ -248,6 +321,74 @@ class Clock24hPainter extends CustomPainter {
 
       cursorPx += tp.width;
     }
+  }
+
+  /// Paints a compact radially-rotated title across the ring band thickness
+  /// for narrow cards (e.g. 15–30 minute prayers like Fajr, Dhuhr, Asr,
+  /// Maghrib, Isha), automatically stepping font size down before truncating.
+  void _drawRadialCardTitle(
+    Canvas canvas,
+    Offset center,
+    Clock24hGeometry geo, {
+    required double midHour,
+    required String rawTitle,
+    required double totalArcPx,
+    required Color textColor,
+  }) {
+    final radialBudget = geo.bandWidth - 3.5;
+    if (radialBudget < 12.0) return;
+
+    // Keep text height comfortable inside narrow slices while never dropping
+    // below readable micro-label size.
+    final maxByArcHeight = math.max(6.8, totalArcPx * 0.72);
+    var fontSize = math
+        .min((geo.bandWidth * 0.27).clamp(7.5, 10.5), maxByArcHeight)
+        .clamp(6.8, 10.5);
+
+    TextPainter buildPainter(String text, double size) {
+      return TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            fontSize: size,
+            fontWeight: FontWeight.w700,
+            color: textColor,
+            letterSpacing: 0.0,
+            height: 1.0,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+    }
+
+    var tp = buildPainter(rawTitle, fontSize);
+    // Shrink font smoothly down to 6.8px so full prayer names like "Maghrib"
+    // fit across the ring width without truncation whenever possible.
+    while (tp.width > radialBudget && fontSize > 6.8) {
+      fontSize = math.max(6.8, fontSize - 0.5);
+      tp = buildPainter(rawTitle, fontSize);
+    }
+
+    // Truncate by Unicode runes with ellipsis only if still wider than band.
+    if (tp.width > radialBudget) {
+      var runes = rawTitle.runes.toList();
+      const ellipsisRune = 0x2026;
+      while (tp.width > radialBudget && runes.length > 2) {
+        runes = [...runes.sublist(0, runes.length - 2), ellipsisRune];
+        tp = buildPainter(String.fromCharCodes(runes), fontSize);
+      }
+    }
+
+    final pt = _pointAt(center, geo, midHour);
+    final theta = Clock24hGeometry.angleForHour(midHour);
+    // Keep radial text upright left-to-right on both left and right halves.
+    final rotation = math.cos(theta) >= 0 ? theta : theta + math.pi;
+
+    canvas.save();
+    canvas.translate(pt.dx, pt.dy);
+    canvas.rotate(rotation);
+    tp.paint(canvas, Offset(-tp.width / 2.0, -tp.height / 2.0));
+    canvas.restore();
   }
 
   /// Draws the 12 center-to-rim hour spokes (just like a segmented clock wheel)

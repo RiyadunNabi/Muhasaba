@@ -130,16 +130,16 @@ String _formatGapDuration(int mins) {
   );
 }
 
-/// Chronological list / timeline day view (v1 default: `'list'`) with
+/// Chronological list / timeline day view (`'cards_list'`) with
 /// proportional shaded time-gap blocks between cards.
 class ListDayView implements DayView {
   const ListDayView();
 
   @override
-  String get id => 'list';
+  String get id => 'cards_list';
 
   @override
-  String get displayName => 'List';
+  String get displayName => 'Card List';
 
   @override
   IconData get icon => Icons.view_agenda_outlined;

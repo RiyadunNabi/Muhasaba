@@ -182,7 +182,7 @@ class DailyTrackerScreen extends ConsumerWidget {
                 },
               ),
               data: (cards) {
-                if (cards.isEmpty && activeView.id == 'list') {
+                if (cards.isEmpty && activeView.id != 'timeline') {
                   return RefreshIndicator(
                     onRefresh: () async {
                       ref.invalidate(tagCatalogProvider);
@@ -241,7 +241,7 @@ class DailyTrackerScreen extends ConsumerWidget {
                   );
                 }
 
-                return RefreshIndicator(
+                final viewContent = RefreshIndicator(
                   onRefresh: () async {
                     ref.invalidate(tagCatalogProvider);
                     await ref
@@ -276,6 +276,25 @@ class DailyTrackerScreen extends ConsumerWidget {
                     ),
                   ),
                 );
+
+                if (cards.isEmpty && activeView.id == 'timeline') {
+                  return Column(
+                    children: [
+                      _EmptyTimelineBanner(
+                        onCopyPreviousPlan: () => _openCopyPreviousPlan(
+                          context,
+                          selectedDate,
+                          allTags,
+                        ),
+                        onAddFromTemplates: () =>
+                            _openAddFromTemplates(context, ref, allTags),
+                      ),
+                      Expanded(child: viewContent),
+                    ],
+                  );
+                }
+
+                return viewContent;
               },
             ),
           ),
@@ -761,6 +780,96 @@ class _StepDayButton extends StatelessWidget {
             padding: const EdgeInsets.all(4),
             child: Icon(icon, size: 18),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact quick-action strip shown above the live 24-hour timeline when a day
+/// has no cards yet so users can still copy a previous plan, add templates, or
+/// tap any hour row directly.
+class _EmptyTimelineBanner extends StatelessWidget {
+  const _EmptyTimelineBanner({
+    required this.onCopyPreviousPlan,
+    required this.onAddFromTemplates,
+  });
+
+  final VoidCallback onCopyPreviousPlan;
+  final VoidCallback onAddFromTemplates;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.event_note_outlined,
+                  size: 16,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'No cards planned',
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  'Tap any hour to add',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: onCopyPreviousPlan,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                  icon: const Icon(Icons.history_rounded, size: 15),
+                  label: const Text('Copy previous plan'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onAddFromTemplates,
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                  ),
+                  icon: const Icon(Icons.playlist_add_rounded, size: 15),
+                  label: const Text('Add from templates'),
+                ),
+              ],
+            ),
+          ],
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/clock_view/clock_24h_day_view.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/day_views/clock_view/clock_24h_geometry.dart';
+import 'package:life_tracker/features/daily_tracker/presentation/day_views/clock_view/clock_24h_painter.dart';
 import 'package:life_tracker/shared/domain/day_card.dart';
 import 'package:life_tracker/shared/domain/tag.dart';
 import 'package:life_tracker/shared/domain/tag_tree.dart';
@@ -120,12 +121,66 @@ void main() {
       expect(sleepRange.startHour, closeTo(23.5, 0.001));
       expect(sleepRange.endHour, closeTo(29.0, 0.001));
     });
+
+    test('chooseClockTitleMode rotates short prayer cards radially instead of hiding them', () {
+      // 15-minute Fajr slice on inner ring (~14px arc, 38px band).
+      expect(
+        chooseClockTitleMode(
+          normalTitleWidth: 24,
+          compactTitleWidth: 18,
+          totalArcPx: 14,
+          bandWidth: 38,
+        ),
+        ClockTitleMode.radial,
+      );
+
+      // 20-minute Maghrib slice (~24px arc, 38px band).
+      expect(
+        chooseClockTitleMode(
+          normalTitleWidth: 46,
+          compactTitleWidth: 36,
+          totalArcPx: 24,
+          bandWidth: 38,
+        ),
+        ClockTitleMode.radial,
+      );
+
+      // Medium 45-minute card where compact tangential fits cleanly.
+      expect(
+        chooseClockTitleMode(
+          normalTitleWidth: 46,
+          compactTitleWidth: 34,
+          totalArcPx: 44,
+          bandWidth: 38,
+        ),
+        ClockTitleMode.curvedCompact,
+      );
+
+      // Long 3-hour Study block uses full curved tangential lettering.
+      expect(
+        chooseClockTitleMode(
+          normalTitleWidth: 72,
+          compactTitleWidth: 54,
+          totalArcPx: 240,
+          bandWidth: 38,
+        ),
+        ClockTitleMode.curvedNormal,
+      );
+    });
   });
 
   testWidgets(
-    'Clock24hDayView renders large spoke dial without list and selects on ring tap',
+    'Clock24hDayView renders large spoke dial with short prayer slices and selects on ring tap',
     (tester) async {
       final cards = [
+        DayCard(
+          id: 'p-fajr',
+          tagId: 'prayer',
+          cardDate: day,
+          title: 'Fajr',
+          startTime: const ClockTime(hour: 5, minute: 15),
+          endTime: const ClockTime(hour: 5, minute: 30),
+        ),
         DayCard(
           id: 'c1',
           tagId: 'study',
@@ -133,6 +188,14 @@ void main() {
           title: 'Deep Study',
           startTime: const ClockTime(hour: 9, minute: 0),
           endTime: const ClockTime(hour: 12, minute: 0),
+        ),
+        DayCard(
+          id: 'p-maghrib',
+          tagId: 'prayer',
+          cardDate: day,
+          title: 'Maghrib',
+          startTime: const ClockTime(hour: 18, minute: 0),
+          endTime: const ClockTime(hour: 18, minute: 15),
         ),
         DayCard(
           id: 'c2',
@@ -144,6 +207,7 @@ void main() {
         ),
       ];
       final tags = TagTree(const [
+        Tag(id: 'prayer', name: 'Prayer', color: '#10B981', icon: 'mosque'),
         Tag(id: 'study', name: 'Study', color: '#3B82F6', icon: 'school'),
         Tag(id: 'sleep', name: 'Sleeping', color: '#6366F1', icon: 'bedtime'),
       ]);
@@ -178,7 +242,7 @@ void main() {
       // Legend is shown; old "Scheduled blocks" list is gone.
       expect(find.text('Outer: Day (6 AM – 6 PM)'), findsOneWidget);
       expect(find.text('Inner: Night (6 PM – 6 AM)'), findsOneWidget);
-      expect(find.text('9h scheduled'), findsOneWidget);
+      expect(find.text('9h 30m scheduled'), findsOneWidget);
       expect(find.text('Scheduled blocks'), findsNothing);
 
       // Tap directly on Deep Study's outer Day arc (10:30 AM).
