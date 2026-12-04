@@ -11,13 +11,15 @@ import 'package:life_tracker/shared/widgets/tag_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Vertical pixel height for one hour on [TimelineDayView].
-const double kTimelineHourHeight = 84.0;
+/// Kept compact (`48 px`) so ~10–11 hours fit on a phone screen at once and
+/// scanning an entire day requires minimal scrolling.
+const double kTimelineHourHeight = 48.0;
 
 /// Width of the left time-label column (`05:00 AM`, `06:00 AM`, …).
-const double kTimelineGutterWidth = 74.0;
+const double kTimelineGutterWidth = 70.0;
 
 /// Top breathing room so the `12:00 AM` label never clips against the viewport.
-const double kTimelineTopPadding = 12.0;
+const double kTimelineTopPadding = 10.0;
 
 /// Formats an integer hour (`0..23`) into a crisp zero-padded 12-hour label
 /// such as `05:00 AM`, `06:00 AM`, `12:00 PM`, `11:00 PM`.
@@ -76,7 +78,7 @@ List<TimelineCardPlacement> layoutTimelineCards(
     final top = (startMins / 60.0) * hourHeight;
     final naturalHeight = ((endMins - startMins) / 60.0) * hourHeight;
     final hasWaqt = parseCardNote(card.note).waqtWindow != null;
-    final minHeight = hasWaqt ? 60.0 : 46.0;
+    final minHeight = hasWaqt ? 48.0 : 36.0;
     final height = math.max(naturalHeight, minHeight);
     raw.add((card: card, top: top, bottom: top + height));
   }
@@ -384,14 +386,15 @@ class _TimelineDayViewBodyState extends State<_TimelineDayViewBody> {
                             48.0,
                             cardWidth - (p.column == 0 ? 6.0 : 0.0),
                           );
+                          final boxHeight = math.max(34.0, p.height - 2.0);
                           return Positioned(
                             left: left,
                             top: kTimelineTopPadding + p.top + 1.0,
                             width: effectiveWidth,
-                            height: math.max(40.0, p.height - 2.0),
+                            height: boxHeight,
                             child: _TimelineCardBlock(
                               card: p.card,
-                              height: math.max(40.0, p.height - 2.0),
+                              height: boxHeight,
                               narrow: p.columnCount > 1,
                               tagTree: widget.tagTree,
                               onSetStatus: (status) =>
@@ -595,7 +598,11 @@ class _TimelineCardBlock extends StatelessWidget {
     final timeRange = _formatTimeRange();
     final duration = _formatDuration();
     final parsedNote = parseCardNote(card.note);
-    final isCompact = height < 66.0;
+    final isSingleRow = height < 44.0;
+    final showInlineTime =
+        !narrow &&
+        timeRange.isNotEmpty &&
+        (isSingleRow || (height < 64.0 && parsedNote.waqtWindow != null));
 
     final cardFill = isSkipped
         ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45)
@@ -672,19 +679,22 @@ class _TimelineCardBlock extends StatelessWidget {
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(
                     4,
-                    isCompact ? 4 : 6,
+                    isSingleRow ? 2 : 3,
                     2,
-                    isCompact ? 4 : 6,
+                    isSingleRow ? 2 : 3,
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: isSingleRow
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
                         children: [
                           SizedBox(
-                            width: 30,
-                            height: 26,
+                            width: 26,
+                            height: 22,
                             child: IconButton(
                               padding: EdgeInsets.zero,
                               constraints: const BoxConstraints(),
@@ -699,7 +709,7 @@ class _TimelineCardBlock extends StatelessWidget {
                                           ? Icons.remove_circle_outline_rounded
                                           : Icons
                                                 .radio_button_unchecked_rounded),
-                                size: 19,
+                                size: 17,
                                 color: isDone
                                     ? accent
                                     : (isSkipped
@@ -715,7 +725,8 @@ class _TimelineCardBlock extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleSmall?.copyWith(
-                                fontSize: isCompact ? 13 : 14,
+                                fontSize: isSingleRow ? 12.5 : 13,
+                                height: 1.1,
                                 fontWeight: FontWeight.w700,
                                 decoration: isDone
                                     ? TextDecoration.lineThrough
@@ -727,7 +738,7 @@ class _TimelineCardBlock extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (isCompact && !narrow && timeRange.isNotEmpty) ...[
+                          if (showInlineTime) ...[
                             const SizedBox(width: 6),
                             Flexible(
                               flex: 0,
@@ -736,18 +747,18 @@ class _TimelineCardBlock extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  fontSize: 10.5,
+                                  fontSize: 10.0,
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),
                               ),
                             ),
                           ],
                           SizedBox(
-                            width: 28,
-                            height: 26,
+                            width: 26,
+                            height: 22,
                             child: PopupMenuButton<_TimelineCardAction>(
                               padding: EdgeInsets.zero,
-                              iconSize: 18,
+                              iconSize: 16,
                               tooltip: 'Card actions',
                               onSelected: (action) {
                                 switch (action) {
@@ -813,14 +824,16 @@ class _TimelineCardBlock extends StatelessWidget {
                           ),
                         ],
                       ),
-                      if (isCompact && parsedNote.waqtWindow != null) ...[
+                      if (!isSingleRow &&
+                          height < 64.0 &&
+                          parsedNote.waqtWindow != null) ...[
                         Padding(
-                          padding: const EdgeInsets.only(left: 32, top: 2),
+                          padding: const EdgeInsets.only(left: 28, top: 1),
                           child: Row(
                             children: [
                               Icon(
                                 Icons.mosque_outlined,
-                                size: 12,
+                                size: 11,
                                 color: accent,
                               ),
                               const SizedBox(width: 4),
@@ -830,7 +843,8 @@ class _TimelineCardBlock extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: theme.textTheme.labelSmall?.copyWith(
-                                    fontSize: 10.5,
+                                    fontSize: 10.0,
+                                    height: 1.1,
                                     color: theme.colorScheme.onSurfaceVariant,
                                   ),
                                 ),
@@ -839,19 +853,21 @@ class _TimelineCardBlock extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (!isCompact) ...[
-                        const SizedBox(height: 3),
+                      if (!isSingleRow &&
+                          (height >= 64.0 ||
+                              parsedNote.waqtWindow == null)) ...[
+                        const SizedBox(height: 1),
                         Padding(
-                          padding: const EdgeInsets.only(left: 32, right: 4),
+                          padding: const EdgeInsets.only(left: 28, right: 4),
                           child: Row(
                             children: [
                               if (timeRange.isNotEmpty) ...[
                                 Icon(
                                   Icons.schedule_outlined,
-                                  size: 12,
+                                  size: 11,
                                   color: theme.colorScheme.onSurfaceVariant,
                                 ),
-                                const SizedBox(width: 4),
+                                const SizedBox(width: 3),
                                 Flexible(
                                   child: Text(
                                     duration != null && !narrow
@@ -860,17 +876,19 @@ class _TimelineCardBlock extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.labelSmall?.copyWith(
+                                      fontSize: 10.0,
+                                      height: 1.1,
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
                                 ),
                               ],
                               if (!narrow) ...[
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 6),
                                 Flexible(
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
+                                      horizontal: 5,
                                       vertical: 1,
                                     ),
                                     decoration: BoxDecoration(
@@ -879,7 +897,7 @@ class _TimelineCardBlock extends StatelessWidget {
                                                 .colorScheme
                                                 .surfaceContainerHighest
                                           : accent.withValues(alpha: 0.16),
-                                      borderRadius: BorderRadius.circular(6),
+                                      borderRadius: BorderRadius.circular(5),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
@@ -890,7 +908,7 @@ class _TimelineCardBlock extends StatelessWidget {
                                               : TagVisuals.iconFor(
                                                   effectiveIcon,
                                                 ),
-                                          size: 11,
+                                          size: 10,
                                           color: isUntagged
                                               ? theme
                                                     .colorScheme
@@ -907,7 +925,8 @@ class _TimelineCardBlock extends StatelessWidget {
                                             overflow: TextOverflow.ellipsis,
                                             style: theme.textTheme.labelSmall
                                                 ?.copyWith(
-                                                  fontSize: 10.5,
+                                                  fontSize: 9.5,
+                                                  height: 1.1,
                                                   color: isUntagged
                                                       ? theme
                                                             .colorScheme
@@ -925,15 +944,16 @@ class _TimelineCardBlock extends StatelessWidget {
                             ],
                           ),
                         ),
-                        if (height >= 88 && parsedNote.waqtWindow != null) ...[
-                          const SizedBox(height: 4),
+                        if (height >= 64.0 &&
+                            parsedNote.waqtWindow != null) ...[
+                          const SizedBox(height: 2),
                           Padding(
-                            padding: const EdgeInsets.only(left: 32, right: 4),
+                            padding: const EdgeInsets.only(left: 28, right: 4),
                             child: Row(
                               children: [
                                 Icon(
                                   Icons.mosque_outlined,
-                                  size: 12,
+                                  size: 11,
                                   color: accent,
                                 ),
                                 const SizedBox(width: 4),
@@ -943,6 +963,8 @@ class _TimelineCardBlock extends StatelessWidget {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: theme.textTheme.labelSmall?.copyWith(
+                                      fontSize: 10.0,
+                                      height: 1.1,
                                       color: theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
@@ -951,16 +973,17 @@ class _TimelineCardBlock extends StatelessWidget {
                             ),
                           ),
                         ],
-                        if (height >= 108 && parsedNote.extraNote != null) ...[
-                          const SizedBox(height: 4),
+                        if (height >= 82.0 && parsedNote.extraNote != null) ...[
+                          const SizedBox(height: 2),
                           Padding(
-                            padding: const EdgeInsets.only(left: 32, right: 6),
+                            padding: const EdgeInsets.only(left: 28, right: 6),
                             child: Text(
                               parsedNote.extraNote!,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall?.copyWith(
-                                fontSize: 11.5,
+                                fontSize: 10.5,
+                                height: 1.1,
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
                             ),
@@ -1064,10 +1087,10 @@ class _AnytimeTray extends StatelessWidget {
                 itemBuilder: (context, index) {
                   final card = cards[index];
                   return SizedBox(
-                    height: 44,
+                    height: 38,
                     child: _TimelineCardBlock(
                       card: card,
-                      height: 44,
+                      height: 38,
                       narrow: false,
                       tagTree: tagTree,
                       onSetStatus: (status) => onSetStatus(card, status),

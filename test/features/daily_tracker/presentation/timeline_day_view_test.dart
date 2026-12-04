@@ -81,12 +81,13 @@ void main() {
         ),
       ];
 
-      final placements = layoutTimelineCards(cards, hourHeight: 80.0);
+      final placements = layoutTimelineCards(cards);
       expect(placements.length, 4);
+      expect(kTimelineHourHeight, lessThanOrEqualTo(52.0));
 
       final fajr = placements.firstWhere((p) => p.card.id == 'fajr');
-      expect(fajr.top, closeTo(5.25 * 80.0, 0.01));
-      expect(fajr.height, greaterThanOrEqualTo(60.0));
+      expect(fajr.top, closeTo(5.25 * kTimelineHourHeight, 0.01));
+      expect(fajr.height, greaterThanOrEqualTo(48.0));
       expect(fajr.columnCount, 1);
 
       final lecture = placements.firstWhere((p) => p.card.id == 'a');
@@ -96,8 +97,8 @@ void main() {
       expect(lecture.column, isNot(call.column));
 
       final sleep = placements.firstWhere((p) => p.card.id == 'sleep');
-      expect(sleep.top, closeTo(23.5 * 80.0, 0.01));
-      expect(sleep.height, greaterThanOrEqualTo(46.0));
+      expect(sleep.top, closeTo(23.5 * kTimelineHourHeight, 0.01));
+      expect(sleep.height, greaterThanOrEqualTo(36.0));
     });
   });
 
