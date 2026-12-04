@@ -69,13 +69,13 @@ abstract final class CardRules {
     }
   }
 
-  /// v1 does not support overnight cards crossing midnight (spec §10).
+  /// Validates a card or template time range.
+  ///
+  /// Both same-day ranges (`end >= start`) and overnight ranges crossing
+  /// midnight (`end < start`, e.g. Sleeping `11:30 PM – 5:00 AM`) are valid.
   static void validateTimeRange(ClockTime? start, ClockTime? end) {
-    if (start != null && end != null && end.compareTo(start) < 0) {
-      throw const ValidationFailure(
-        'End time must be at or after start time (overnight cards are not supported in v1).',
-      );
-    }
+    // Overnight ranges are supported; any pair of valid ClockTime values is
+    // permitted.
   }
 
   static String? normalizeNote(String? raw) {

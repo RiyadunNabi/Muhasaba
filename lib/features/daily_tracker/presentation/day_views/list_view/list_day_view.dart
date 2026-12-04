@@ -35,6 +35,7 @@ final class TimelineSectionLabel extends TimelineEntry {
 List<TimelineEntry> buildTimelineEntries(List<DayCard> cards) {
   final entries = <TimelineEntry>[];
   ClockTime? runningMaxEnd;
+  int? runningMaxEndMinutes;
   var hasTimedCards = false;
   var addedUntimedHeader = false;
 
@@ -45,15 +46,24 @@ List<TimelineEntry> buildTimelineEntries(List<DayCard> cards) {
     if (start != null) {
       hasTimedCards = true;
       if (runningMaxEnd != null &&
-          start.totalMinutes > runningMaxEnd.totalMinutes) {
+          runningMaxEndMinutes != null &&
+          start.totalMinutes > runningMaxEndMinutes) {
         entries.add(TimelineGapEntry(start: runningMaxEnd, end: start));
       }
       entries.add(TimelineCardEntry(card));
 
-      final effectiveEnd = end ?? start;
-      if (runningMaxEnd == null ||
-          effectiveEnd.totalMinutes > runningMaxEnd.totalMinutes) {
-        runningMaxEnd = effectiveEnd;
+      if (card.isOvernight) {
+        // Overnight cards extend past midnight into the next day, so no
+        // remaining same-day free gap follows after them.
+        runningMaxEnd = null;
+        runningMaxEndMinutes = 24 * 60;
+      } else {
+        final effectiveEnd = end ?? start;
+        if (runningMaxEndMinutes == null ||
+            effectiveEnd.totalMinutes > runningMaxEndMinutes) {
+          runningMaxEnd = effectiveEnd;
+          runningMaxEndMinutes = effectiveEnd.totalMinutes;
+        }
       }
     } else {
       if (hasTimedCards && !addedUntimedHeader) {
@@ -339,7 +349,8 @@ class _DayCardTile extends StatelessWidget {
     final start = card.startTime;
     final end = card.endTime;
     if (start != null && end != null) {
-      return '${start.to12HourString()} – ${end.to12HourString()}';
+      final range = '${start.to12HourString()} – ${end.to12HourString()}';
+      return card.isOvernight ? '$range (+1d)' : range;
     }
     if (start != null) return start.to12HourString();
     if (end != null) return 'Until ${end.to12HourString()}';
@@ -373,320 +384,396 @@ class _DayCardTile extends StatelessWidget {
     final duration = _formatDuration();
     final parsedNote = parseCardNote(card.note);
 
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onEdit,
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                width: 5,
-                color: isSkipped
-                    ? theme.colorScheme.outlineVariant
-                    : accent.withValues(alpha: isDone ? 0.5 : 1.0),
+    return Dismissible(
+      key: ValueKey('card_swipe_${card.id}'),
+      confirmDismiss: (direction) async {
+        if (direction == DismissDirection.startToEnd) {
+          onSetStatus(isDone ? CardStatus.pending : CardStatus.done);
+        } else if (direction == DismissDirection.endToStart) {
+          onSetStatus(isSkipped ? CardStatus.pending : CardStatus.skipped);
+        }
+        return false;
+      },
+      background: Container(
+        decoration: BoxDecoration(
+          color: (isDone ? theme.colorScheme.outline : const Color(0xFF10B981))
+              .withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isDone ? Icons.undo_rounded : Icons.check_circle_rounded,
+              color: isDone
+                  ? theme.colorScheme.onSurfaceVariant
+                  : const Color(0xFF10B981),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              isDone ? 'Mark pending' : 'Done',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: isDone
+                    ? theme.colorScheme.onSurfaceVariant
+                    : const Color(0xFF10B981),
               ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(6, 10, 4, 10),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      IconButton(
-                        tooltip: isDone ? 'Mark pending' : 'Mark done',
-                        onPressed: () => onSetStatus(
-                          isDone ? CardStatus.pending : CardStatus.done,
+            ),
+          ],
+        ),
+      ),
+      secondaryBackground: Container(
+        decoration: BoxDecoration(
+          color:
+              (isSkipped
+                      ? theme.colorScheme.outline
+                      : theme.colorScheme.secondary)
+                  .withValues(alpha: 0.2),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerRight,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              isSkipped ? 'Unskip' : 'Skip',
+              style: theme.textTheme.labelLarge?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: isSkipped
+                    ? theme.colorScheme.onSurfaceVariant
+                    : theme.colorScheme.secondary,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Icon(
+              isSkipped ? Icons.undo_rounded : Icons.skip_next_rounded,
+              color: isSkipped
+                  ? theme.colorScheme.onSurfaceVariant
+                  : theme.colorScheme.secondary,
+            ),
+          ],
+        ),
+      ),
+      child: Card(
+        margin: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onEdit,
+          child: IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 5,
+                  color: isSkipped
+                      ? theme.colorScheme.outlineVariant
+                      : accent.withValues(alpha: isDone ? 0.5 : 1.0),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 10, 4, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        IconButton(
+                          tooltip: isDone ? 'Mark pending' : 'Mark done',
+                          onPressed: () => onSetStatus(
+                            isDone ? CardStatus.pending : CardStatus.done,
+                          ),
+                          icon: Icon(
+                            isDone
+                                ? Icons.check_circle_rounded
+                                : (isSkipped
+                                      ? Icons.remove_circle_outline_rounded
+                                      : Icons.radio_button_unchecked_rounded),
+                            color: isDone
+                                ? accent
+                                : (isSkipped
+                                      ? theme.colorScheme.outline
+                                      : theme.colorScheme.onSurfaceVariant),
+                          ),
                         ),
-                        icon: Icon(
-                          isDone
-                              ? Icons.check_circle_rounded
-                              : (isSkipped
-                                    ? Icons.remove_circle_outline_rounded
-                                    : Icons.radio_button_unchecked_rounded),
-                          color: isDone
-                              ? accent
-                              : (isSkipped
-                                    ? theme.colorScheme.outline
-                                    : theme.colorScheme.onSurfaceVariant),
-                        ),
-                      ),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                card.title,
-                                style: theme.textTheme.titleSmall?.copyWith(
-                                  decoration: isDone
-                                      ? TextDecoration.lineThrough
-                                      : null,
-                                  fontStyle: isSkipped
-                                      ? FontStyle.italic
-                                      : null,
-                                  color: (isDone || isSkipped)
-                                      ? theme.colorScheme.onSurfaceVariant
-                                      : null,
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  card.title,
+                                  style: theme.textTheme.titleSmall?.copyWith(
+                                    decoration: isDone
+                                        ? TextDecoration.lineThrough
+                                        : null,
+                                    fontStyle: isSkipped
+                                        ? FontStyle.italic
+                                        : null,
+                                    color: (isDone || isSkipped)
+                                        ? theme.colorScheme.onSurfaceVariant
+                                        : null,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 6),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  if (timeRange != null)
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          Icons.schedule_outlined,
-                                          size: 14,
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (timeRange != null)
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.schedule_outlined,
+                                            size: 14,
+                                            color: theme
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            duration != null
+                                                ? '$timeRange ($duration)'
+                                                : timeRange,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isUntagged
+                                            ? theme
+                                                  .colorScheme
+                                                  .surfaceContainerHighest
+                                            : accent.withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            isUntagged
+                                                ? Icons.label_off_outlined
+                                                : TagVisuals.iconFor(
+                                                    effectiveIcon,
+                                                  ),
+                                            size: 13,
+                                            color: isUntagged
+                                                ? theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant
+                                                : accent,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            tagPath.isNotEmpty
+                                                ? tagPath
+                                                : 'Untagged',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: isUntagged
+                                                      ? theme
+                                                            .colorScheme
+                                                            .onSurfaceVariant
+                                                      : accent,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (isSkipped)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
                                           color: theme
                                               .colorScheme
-                                              .onSurfaceVariant,
+                                              .surfaceContainerHighest,
+                                          borderRadius: BorderRadius.circular(
+                                            6,
+                                          ),
                                         ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          duration != null
-                                              ? '$timeRange ($duration)'
-                                              : timeRange,
-                                          style: theme.textTheme.bodySmall
-                                              ?.copyWith(
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                              ),
+                                        child: Text(
+                                          'Skipped',
+                                          style: theme.textTheme.labelSmall,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                  ],
+                                ),
+                                if (parsedNote.waqtWindow != null) ...[
+                                  const SizedBox(height: 6),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 8,
-                                      vertical: 2,
+                                      vertical: 3,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: isUntagged
-                                          ? theme
-                                                .colorScheme
-                                                .surfaceContainerHighest
-                                          : accent.withValues(alpha: 0.14),
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest
+                                          .withValues(alpha: 0.55),
                                       borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: accent.withValues(alpha: 0.35),
+                                      ),
                                     ),
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(
-                                          isUntagged
-                                              ? Icons.label_off_outlined
-                                              : TagVisuals.iconFor(
-                                                  effectiveIcon,
-                                                ),
+                                          Icons.mosque_outlined,
                                           size: 13,
-                                          color: isUntagged
-                                              ? theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant
-                                              : accent,
+                                          color: accent,
                                         ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          tagPath.isNotEmpty
-                                              ? tagPath
-                                              : 'Untagged',
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                color: isUntagged
-                                                    ? theme
-                                                          .colorScheme
-                                                          .onSurfaceVariant
-                                                    : accent,
-                                              ),
+                                        const SizedBox(width: 5),
+                                        Flexible(
+                                          child: Text(
+                                            'Waqt: ${parsedNote.waqtWindow}',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                          ),
                                         ),
                                       ],
                                     ),
                                   ),
-                                  if (isSkipped)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: theme
-                                            .colorScheme
-                                            .surfaceContainerHighest,
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        'Skipped',
-                                        style: theme.textTheme.labelSmall,
-                                      ),
-                                    ),
                                 ],
-                              ),
-                              if (parsedNote.waqtWindow != null) ...[
-                                const SizedBox(height: 6),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme
-                                        .colorScheme
-                                        .surfaceContainerHighest
-                                        .withValues(alpha: 0.55),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: accent.withValues(alpha: 0.35),
+                                if (parsedNote.extraNote != null) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    parsedNote.extraNote!,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.onSurfaceVariant,
                                     ),
                                   ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        Icons.mosque_outlined,
-                                        size: 13,
-                                        color: accent,
-                                      ),
-                                      const SizedBox(width: 5),
-                                      Flexible(
-                                        child: Text(
-                                          'Waqt: ${parsedNote.waqtWindow}',
-                                          overflow: TextOverflow.ellipsis,
-                                          style: theme.textTheme.labelSmall
-                                              ?.copyWith(
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                                ],
                               ],
-                              if (parsedNote.extraNote != null) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  parsedNote.extraNote!,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ],
+                            ),
                           ),
                         ),
-                      ),
-                      PopupMenuButton<_CardAction>(
-                        tooltip: 'Card actions',
-                        onSelected: (action) {
-                          switch (action) {
-                            case _CardAction.toggleDone:
-                              onSetStatus(
-                                isDone ? CardStatus.pending : CardStatus.done,
-                              );
-                            case _CardAction.skip:
-                              onSetStatus(
-                                isSkipped
-                                    ? CardStatus.pending
-                                    : CardStatus.skipped,
-                              );
-                            case _CardAction.edit:
-                              onEdit();
-                            case _CardAction.duplicate:
-                              onDuplicate();
-                            case _CardAction.saveAsTemplate:
-                              onSaveAsTemplate();
-                            case _CardAction.delete:
-                              onDelete();
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem(
-                            value: _CardAction.toggleDone,
-                            child: ListTile(
-                              leading: Icon(
-                                isDone
-                                    ? Icons.undo_rounded
-                                    : Icons.check_circle_outline,
+                        PopupMenuButton<_CardAction>(
+                          tooltip: 'Card actions',
+                          onSelected: (action) {
+                            switch (action) {
+                              case _CardAction.toggleDone:
+                                onSetStatus(
+                                  isDone ? CardStatus.pending : CardStatus.done,
+                                );
+                              case _CardAction.skip:
+                                onSetStatus(
+                                  isSkipped
+                                      ? CardStatus.pending
+                                      : CardStatus.skipped,
+                                );
+                              case _CardAction.edit:
+                                onEdit();
+                              case _CardAction.duplicate:
+                                onDuplicate();
+                              case _CardAction.saveAsTemplate:
+                                onSaveAsTemplate();
+                              case _CardAction.delete:
+                                onDelete();
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            PopupMenuItem(
+                              value: _CardAction.toggleDone,
+                              child: ListTile(
+                                leading: Icon(
+                                  isDone
+                                      ? Icons.undo_rounded
+                                      : Icons.check_circle_outline,
+                                ),
+                                title: Text(
+                                  isDone ? 'Mark pending' : 'Mark done',
+                                ),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                              title: Text(
-                                isDone ? 'Mark pending' : 'Mark done',
+                            ),
+                            PopupMenuItem(
+                              value: _CardAction.skip,
+                              child: ListTile(
+                                leading: Icon(
+                                  isSkipped
+                                      ? Icons.undo_rounded
+                                      : Icons.skip_next_outlined,
+                                ),
+                                title: Text(
+                                  isSkipped ? 'Unskip' : 'Mark skipped',
+                                ),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                              contentPadding: EdgeInsets.zero,
                             ),
-                          ),
-                          PopupMenuItem(
-                            value: _CardAction.skip,
-                            child: ListTile(
-                              leading: Icon(
-                                isSkipped
-                                    ? Icons.undo_rounded
-                                    : Icons.skip_next_outlined,
+                            const PopupMenuItem(
+                              value: _CardAction.edit,
+                              child: ListTile(
+                                leading: Icon(Icons.edit_outlined),
+                                title: Text('Edit'),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                              title: Text(
-                                isSkipped ? 'Unskip' : 'Mark skipped',
+                            ),
+                            const PopupMenuItem(
+                              value: _CardAction.duplicate,
+                              child: ListTile(
+                                leading: Icon(Icons.copy_outlined),
+                                title: Text('Duplicate'),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                              contentPadding: EdgeInsets.zero,
                             ),
-                          ),
-                          const PopupMenuItem(
-                            value: _CardAction.edit,
-                            child: ListTile(
-                              leading: Icon(Icons.edit_outlined),
-                              title: Text('Edit'),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: _CardAction.duplicate,
-                            child: ListTile(
-                              leading: Icon(Icons.copy_outlined),
-                              title: Text('Duplicate'),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: _CardAction.saveAsTemplate,
-                            child: ListTile(
-                              leading: Icon(Icons.bookmark_add_outlined),
-                              title: Text('Save as template'),
-                              contentPadding: EdgeInsets.zero,
-                            ),
-                          ),
-                          const PopupMenuDivider(),
-                          PopupMenuItem(
-                            value: _CardAction.delete,
-                            child: ListTile(
-                              leading: Icon(
-                                Icons.delete_outline,
-                                color: theme.colorScheme.error,
+                            const PopupMenuItem(
+                              value: _CardAction.saveAsTemplate,
+                              child: ListTile(
+                                leading: Icon(Icons.bookmark_add_outlined),
+                                title: Text('Save as template'),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                              title: Text(
-                                'Delete',
-                                style: TextStyle(
+                            ),
+                            const PopupMenuDivider(),
+                            PopupMenuItem(
+                              value: _CardAction.delete,
+                              child: ListTile(
+                                leading: Icon(
+                                  Icons.delete_outline,
                                   color: theme.colorScheme.error,
                                 ),
+                                title: Text(
+                                  'Delete',
+                                  style: TextStyle(
+                                    color: theme.colorScheme.error,
+                                  ),
+                                ),
+                                contentPadding: EdgeInsets.zero,
                               ),
-                              contentPadding: EdgeInsets.zero,
                             ),
-                          ),
-                        ],
-                      ),
-                    ],
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

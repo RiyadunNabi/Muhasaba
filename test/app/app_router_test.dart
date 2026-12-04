@@ -2,16 +2,19 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:life_tracker/app/app.dart';
 import 'package:life_tracker/app/feature_registry.dart';
+import 'package:life_tracker/app/theme/theme_mode_provider.dart';
 import 'package:life_tracker/core/feature/app_feature.dart';
 import 'package:life_tracker/core/network/auth_session.dart';
 import 'package:life_tracker/core/network/supabase_provider.dart';
 import 'package:life_tracker/features/auth/domain/auth_repository.dart';
 import 'package:life_tracker/features/auth/domain/user_profile.dart';
 import 'package:life_tracker/features/auth/presentation/providers/auth_providers.dart';
+import 'package:life_tracker/features/daily_tracker/data/auto_templates_store.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/providers/daily_tracker_providers.dart';
 import 'package:life_tracker/features/tags/presentation/providers/tag_providers.dart';
 import 'package:life_tracker/shared/data/default_tags_seeder.dart';
 import 'package:life_tracker/shared/data/tag_catalog_provider.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../helpers/fake_daily_tracker_repositories.dart';
 import '../helpers/fake_tag_repository.dart';
@@ -62,6 +65,7 @@ void main() {
   ) async {
     final authRepo = _FakeAuthRepository();
     final tagRepo = FakeTagRepository();
+    final themeStore = InMemoryThemeModeStore();
 
     await tester.pumpWidget(
       ProviderScope(
@@ -69,6 +73,7 @@ void main() {
         overrides: [
           appFeaturesProvider.overrideWithValue(featureRegistry),
           isSupabaseConfiguredProvider.overrideWithValue(true),
+          themeModeStoreProvider.overrideWithValue(themeStore),
           currentAuthUserProvider.overrideWithValue(
             const AuthUser(
               id: 'user-1',
@@ -87,6 +92,9 @@ void main() {
           ),
           cardTemplateRepositoryProvider.overrideWithValue(
             FakeCardTemplateRepository(),
+          ),
+          autoTemplatesStoreProvider.overrideWithValue(
+            InMemoryAutoTemplatesStore(),
           ),
         ],
         child: const MuhasabaApp(),
@@ -110,9 +118,13 @@ void main() {
     expect(find.text('Eating'), findsOneWidget);
     expect(find.text('Power Nap'), findsOneWidget);
 
-    // Open Settings → verifies dynamically registered feature entries.
+    // Open Settings → verifies Appearance toggle and feature entries.
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
+    expect(find.text('Appearance'), findsOneWidget);
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+    expect(await themeStore.read(), ThemeMode.dark);
     expect(find.text('Account'), findsOneWidget);
     expect(find.text('Card templates'), findsOneWidget);
     expect(find.text('Prayer times'), findsOneWidget);

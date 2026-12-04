@@ -36,6 +36,14 @@ class ClockTime implements Comparable<ClockTime> {
 
   int get totalMinutes => hour * 60 + minute;
 
+  /// Duration in minutes from [start] to [end]. If [end] is earlier than
+  /// [start], treats the range as crossing midnight into the next day
+  /// (e.g. `23:30 → 05:00` = `330` minutes).
+  static int durationMinutesBetween(ClockTime start, ClockTime end) {
+    final diff = end.totalMinutes - start.totalMinutes;
+    return diff >= 0 ? diff : (24 * 60) + diff;
+  }
+
   String toSqlString() =>
       '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}:00';
 
@@ -98,11 +106,18 @@ class DayCard {
   final DateTime? completedAt;
   final DateTime? updatedAt;
 
-  /// Duration in minutes when both [startTime] and [endTime] are set and valid.
+  /// Whether this card crosses midnight into the next day
+  /// (e.g. Sleeping `11:30 PM – 5:00 AM`).
+  bool get isOvernight =>
+      startTime != null &&
+      endTime != null &&
+      endTime!.totalMinutes < startTime!.totalMinutes;
+
+  /// Duration in minutes when both [startTime] and [endTime] are set,
+  /// including overnight cards that cross midnight.
   int? get durationMinutes {
     if (startTime == null || endTime == null) return null;
-    final diff = endTime!.totalMinutes - startTime!.totalMinutes;
-    return diff >= 0 ? diff : null;
+    return ClockTime.durationMinutesBetween(startTime!, endTime!);
   }
 
   DayCard copyWith({

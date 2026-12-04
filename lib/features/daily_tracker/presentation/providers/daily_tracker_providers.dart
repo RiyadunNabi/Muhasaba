@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:life_tracker/core/errors/error_mapper.dart';
 import 'package:life_tracker/core/network/auth_session.dart';
 import 'package:life_tracker/core/network/supabase_provider.dart';
+import 'package:life_tracker/features/daily_tracker/data/auto_templates_store.dart';
 import 'package:life_tracker/features/daily_tracker/data/supabase_card_template_repository.dart';
 import 'package:life_tracker/features/daily_tracker/data/supabase_daily_card_repository.dart';
 import 'package:life_tracker/features/daily_tracker/domain/card_template.dart';
@@ -134,7 +135,73 @@ class DailyCardsController extends AsyncNotifier<List<DayCard>> {
       }
     });
 
-    return ref.watch(dailyCardRepositoryProvider).fetchCardsForDate(date);
+    final cardRepo = ref.watch(dailyCardRepositoryProvider);
+    final existing = await cardRepo.fetchCardsForDate(date);
+
+    // Auto-add recurring daily templates when loading Today (at most once per
+    // template per calendar date, never mutating past/future days).
+    if (date == dateOnly(DateTime.now())) {
+      return _applyDueAutoTemplates(
+        userId: userId,
+        today: date,
+        existing: existing,
+        cardRepo: cardRepo,
+      );
+    }
+    return existing;
+  }
+
+  Future<List<DayCard>> _applyDueAutoTemplates({
+    required String userId,
+    required DateTime today,
+    required List<DayCard> existing,
+    required DailyCardRepository cardRepo,
+  }) async {
+    final store = ref.read(autoTemplatesStoreProvider);
+    final autoIds = await store.getAutoTemplateIds(userId);
+    if (autoIds.isEmpty) return existing;
+
+    final sqlDate = formatSqlDate(today);
+    final appliedIds = await store.getAppliedForDate(userId, sqlDate);
+    final pendingIds = autoIds.difference(appliedIds);
+    if (pendingIds.isEmpty) return existing;
+
+    try {
+      final templates = await ref
+          .read(cardTemplateRepositoryProvider)
+          .fetchTemplates();
+      final dueTemplates = [
+        for (final t in templates)
+          if (pendingIds.contains(t.id)) t,
+      ];
+      if (dueTemplates.isEmpty) return existing;
+
+      final existingTemplateIds = {
+        for (final c in existing)
+          if (c.templateId != null) c.templateId!,
+      };
+      final toInsert = [
+        for (final t in dueTemplates)
+          if (!existingTemplateIds.contains(t.id)) t,
+      ];
+
+      final created = toInsert.isEmpty
+          ? const <DayCard>[]
+          : await AddCardsFromTemplates(cardRepo)(toInsert, targetDate: today);
+      await store.markAppliedForDate(
+        userId,
+        sqlDate,
+        dueTemplates.map((t) => t.id),
+      );
+      if (created.isNotEmpty) {
+        if (ref.mounted) _notifyCardsChanged();
+        return sortCardsChronologically([...existing, ...created]);
+      }
+    } catch (_) {
+      // Never block Today from rendering if auto-template expansion hits a
+      // transient error; it will retry cleanly on the next refresh.
+    }
+    return existing;
   }
 
   Future<void> refresh() async {
@@ -375,6 +442,7 @@ class CardTemplatesController extends AsyncNotifier<List<CardTemplate>> {
         for (final t in existing)
           if (t.id != id) t,
       ]);
+      unawaited(ref.read(autoTemplateIdsProvider.notifier).remove(id));
     } catch (e) {
       throw mapErrorToFailure(e);
     }
@@ -384,4 +452,43 @@ class CardTemplatesController extends AsyncNotifier<List<CardTemplate>> {
 final cardTemplatesControllerProvider =
     AsyncNotifierProvider<CardTemplatesController, List<CardTemplate>>(
       CardTemplatesController.new,
+    );
+
+/// Set of template IDs configured to auto-add every morning on Today.
+class AutoTemplateIdsController extends AsyncNotifier<Set<String>> {
+  @override
+  Future<Set<String>> build() async {
+    final userId = ref.watch(currentAuthUserProvider.select((u) => u?.id));
+    if (userId == null) return const {};
+    return ref.watch(autoTemplatesStoreProvider).getAutoTemplateIds(userId);
+  }
+
+  Future<void> setEnabled(String templateId, {required bool enabled}) async {
+    final userId = ref.read(currentAuthUserProvider)?.id;
+    if (userId == null) return;
+    final updated = await ref
+        .read(autoTemplatesStoreProvider)
+        .setAutoTemplate(userId, templateId, enabled: enabled);
+    state = AsyncData(updated);
+    if (enabled && ref.read(selectedDateProvider) == dateOnly(DateTime.now())) {
+      ref.invalidate(dailyCardsControllerProvider);
+    }
+  }
+
+  Future<void> remove(String templateId) async {
+    final userId = ref.read(currentAuthUserProvider)?.id;
+    if (userId == null) return;
+    await ref
+        .read(autoTemplatesStoreProvider)
+        .removeTemplate(userId, templateId);
+    final current = state.value;
+    if (current != null && current.contains(templateId)) {
+      state = AsyncData({...current}..remove(templateId));
+    }
+  }
+}
+
+final autoTemplateIdsProvider =
+    AsyncNotifierProvider<AutoTemplateIdsController, Set<String>>(
+      AutoTemplateIdsController.new,
     );

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:life_tracker/core/errors/failure.dart';
 import 'package:life_tracker/core/network/auth_session.dart';
 import 'package:life_tracker/core/network/supabase_provider.dart';
+import 'package:life_tracker/features/daily_tracker/data/auto_templates_store.dart';
 import 'package:life_tracker/features/daily_tracker/domain/card_template.dart';
 import 'package:life_tracker/features/daily_tracker/domain/daily_tracker_use_cases.dart';
 import 'package:life_tracker/features/daily_tracker/presentation/providers/daily_tracker_providers.dart';
@@ -24,6 +25,7 @@ const _tags = [
 Widget _buildApp({
   required FakeDailyCardRepository cardRepo,
   FakeCardTemplateRepository? templateRepo,
+  AutoTemplatesStore? autoStore,
 }) {
   return ProviderScope(
     retry: (_, _) => null,
@@ -34,6 +36,9 @@ Widget _buildApp({
       dailyCardRepositoryProvider.overrideWithValue(cardRepo),
       cardTemplateRepositoryProvider.overrideWithValue(
         templateRepo ?? FakeCardTemplateRepository(),
+      ),
+      autoTemplatesStoreProvider.overrideWithValue(
+        autoStore ?? InMemoryAutoTemplatesStore(),
       ),
     ],
     child: const MaterialApp(home: DailyTrackerScreen()),
@@ -240,5 +245,51 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Deep work'), findsOneWidget);
+  });
+
+  testWidgets('auto-adds enabled recurring templates once per day on Today', (
+    tester,
+  ) async {
+    final cardRepo = FakeDailyCardRepository();
+    final templateRepo = FakeCardTemplateRepository(const [
+      CardTemplate(
+        id: 'tpl-auto',
+        tagId: 'eating',
+        title: 'Morning Breakfast',
+        defaultStart: ClockTime(hour: 7, minute: 0),
+        defaultEnd: ClockTime(hour: 7, minute: 30),
+      ),
+    ]);
+    final autoStore = InMemoryAutoTemplatesStore(
+      initialAutoIds: const {'tpl-auto'},
+      userId: _testUser.id,
+    );
+
+    await tester.pumpWidget(
+      _buildApp(
+        cardRepo: cardRepo,
+        templateRepo: templateRepo,
+        autoStore: autoStore,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Morning Breakfast'), findsOneWidget);
+    expect(cardRepo.cards.length, 1);
+
+    // Deleting the auto-added card today should not re-add it on reload.
+    await cardRepo.deleteCard(cardRepo.cards.single.id);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      _buildApp(
+        cardRepo: cardRepo,
+        templateRepo: templateRepo,
+        autoStore: autoStore,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(cardRepo.cards, isEmpty);
+    expect(find.text('No cards planned'), findsOneWidget);
   });
 }

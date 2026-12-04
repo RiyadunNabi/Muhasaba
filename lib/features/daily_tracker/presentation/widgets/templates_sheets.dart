@@ -226,7 +226,10 @@ class _AddFromTemplatesSheetState
 
 String? _formatTemplateTime(CardTemplate t) {
   if (t.defaultStart != null && t.defaultEnd != null) {
-    return '${t.defaultStart!.to12HourString()} – ${t.defaultEnd!.to12HourString()}';
+    final range =
+        '${t.defaultStart!.to12HourString()} – ${t.defaultEnd!.to12HourString()}';
+    final overnight = t.defaultEnd!.totalMinutes < t.defaultStart!.totalMinutes;
+    return overnight ? '$range (+1d)' : range;
   }
   if (t.defaultStart != null) return t.defaultStart!.to12HourString();
   if (t.defaultEnd != null) return 'Until ${t.defaultEnd!.to12HourString()}';
@@ -265,6 +268,7 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
   String? _tagId;
   ClockTime? _start;
   ClockTime? _end;
+  late bool _autoDaily;
   bool _saving = false;
   String? _error;
 
@@ -277,6 +281,8 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
     _titleController = TextEditingController(text: editing?.title ?? '');
     _start = editing?.defaultStart;
     _end = editing?.defaultEnd;
+    final autoIds = ref.read(autoTemplateIdsProvider).value ?? const <String>{};
+    _autoDaily = editing != null && autoIds.contains(editing.id);
     if (editing != null) {
       final existingTag = TagTree(widget.allTags)[editing.tagId];
       _tagId = (existingTag == null || existingTag.isSystemUntagged)
@@ -322,8 +328,9 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
     try {
       final controller = ref.read(cardTemplatesControllerProvider.notifier);
       final tagIdToSave = _tagId ?? '';
+      final CardTemplate saved;
       if (_isEditing) {
-        await controller.updateTemplate(
+        saved = await controller.updateTemplate(
           widget.editing!.copyWith(
             title: _titleController.text,
             tagId: tagIdToSave,
@@ -332,7 +339,7 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
           ),
         );
       } else {
-        await controller.createTemplate(
+        saved = await controller.createTemplate(
           CardTemplateDraft(
             tagId: tagIdToSave,
             title: _titleController.text,
@@ -341,6 +348,9 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
           ),
         );
       }
+      await ref
+          .read(autoTemplateIdsProvider.notifier)
+          .setEnabled(saved.id, enabled: _autoDaily);
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
       if (mounted) setState(() => _error = mapErrorToFailure(e).message);
@@ -445,6 +455,48 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
                         ),
                       ],
                     ),
+                    if (_start != null &&
+                        _end != null &&
+                        _end!.totalMinutes < _start!.totalMinutes) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.secondary.withValues(
+                            alpha: 0.14,
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: theme.colorScheme.secondary.withValues(
+                              alpha: 0.35,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.bedtime_outlined,
+                              size: 15,
+                              color: theme.colorScheme.secondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                'Overnight (ends next day)',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: theme.colorScheme.secondary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     if (_start != null || _end != null)
                       Align(
                         alignment: Alignment.centerRight,
@@ -458,6 +510,22 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
                           child: const Text('Clear times'),
                         ),
                       ),
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      value: _autoDaily,
+                      onChanged: _saving
+                          ? null
+                          : (v) => setState(() => _autoDaily = v),
+                      contentPadding: EdgeInsets.zero,
+                      secondary: const Icon(Icons.autorenew_rounded),
+                      title: const Text('Auto-add every morning'),
+                      subtitle: Text(
+                        'Adds this card automatically to Today each day',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 8),
                   ],
                 ),

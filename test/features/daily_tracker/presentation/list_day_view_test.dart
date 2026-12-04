@@ -228,4 +228,59 @@ void main() {
     expect(find.text('Waqt: 11:48 AM – 3:35 PM'), findsOneWidget);
     expect(find.text('Prayed in jamaah'), findsOneWidget);
   });
+
+  testWidgets('supports overnight cards and swipe right/left status gestures', (
+    tester,
+  ) async {
+    final statusChanges = <(String, CardStatus)>[];
+    final cards = [
+      DayCard(
+        id: 'sleep-1',
+        tagId: 'sleep',
+        cardDate: day,
+        title: 'Sleeping',
+        startTime: const ClockTime(hour: 23, minute: 30),
+        endTime: const ClockTime(hour: 5, minute: 0),
+      ),
+    ];
+    final tags = TagTree(const [
+      Tag(id: 'sleep', name: 'Sleeping', color: '#6366F1', icon: 'bedtime'),
+    ]);
+
+    expect(buildTimelineEntries(cards).whereType<TimelineGapEntry>(), isEmpty);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => const ListDayView().buildView(
+              context,
+              date: day,
+              cards: cards,
+              tagTree: tags,
+              onSetStatus: (card, status) =>
+                  statusChanges.add((card.id, status)),
+              onEditCard: (_) {},
+              onDuplicateCard: (_) {},
+              onSaveAsTemplate: (_) {},
+              onDeleteCard: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('11:30 PM – 5:00 AM (+1d) (5h 30m)'), findsOneWidget);
+
+    // Swipe right -> marks Done.
+    await tester.drag(find.byType(Dismissible), const Offset(400, 0));
+    await tester.pumpAndSettle();
+    expect(statusChanges.last, ('sleep-1', CardStatus.done));
+
+    // Swipe left -> marks Skipped.
+    await tester.drag(find.byType(Dismissible), const Offset(-400, 0));
+    await tester.pumpAndSettle();
+    expect(statusChanges.last, ('sleep-1', CardStatus.skipped));
+  });
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:life_tracker/core/errors/error_mapper.dart';
 import 'package:life_tracker/core/extensions/color_extensions.dart';
@@ -11,16 +13,20 @@ import 'package:life_tracker/shared/widgets/async_state_view.dart';
 import 'package:life_tracker/shared/widgets/tag_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Manage reusable card templates (`muhasaba.card_templates`).
+/// Manage reusable card templates (`muhasaba.card_templates`), including
+/// toggling which templates auto-add to Today every morning.
 class TemplatesScreen extends ConsumerWidget {
   const TemplatesScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final templatesAsync = ref.watch(cardTemplatesControllerProvider);
+    final autoIds =
+        ref.watch(autoTemplateIdsProvider).value ?? const <String>{};
     final tagsAsync = ref.watch(tagCatalogProvider);
     final allTags = tagsAsync.value ?? const <Tag>[];
     final tagTree = TagTree(allTags);
+    final theme = Theme.of(context);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Card templates')),
@@ -46,7 +52,7 @@ class TemplatesScreen extends ConsumerWidget {
               title: 'No templates yet',
               subtitle:
                   'Create reusable templates for everyday cards like Breakfast '
-                  'or Study sessions.',
+                  'or Night Sleep, and toggle Auto daily to add them automatically.',
               action: FilledButton.icon(
                 onPressed: () =>
                     showTemplateFormSheet(context, allTags: allTags),
@@ -62,47 +68,111 @@ class TemplatesScreen extends ConsumerWidget {
             child: ListView.separated(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
               itemCount: templates.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 6),
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, index) {
                 final t = templates[index];
                 final tag = tagTree[t.tagId];
-                final accent =
-                    parseHexColor(tagTree.effectiveColor(t.tagId)) ??
-                    Theme.of(context).colorScheme.primary;
+                final isUntagged = tag == null || tag.isSystemUntagged;
+                final accent = isUntagged
+                    ? theme.colorScheme.onSurfaceVariant
+                    : (parseHexColor(tagTree.effectiveColor(t.tagId)) ??
+                          theme.colorScheme.primary);
                 final timeLabel = _timeSummary(t);
-                final pathLabel = tagTree.pathLabel(t.tagId);
+                final pathLabel = isUntagged
+                    ? 'Untagged'
+                    : tagTree.pathLabel(t.tagId);
+                final isAutoDaily = autoIds.contains(t.id);
 
                 return Card(
                   margin: EdgeInsets.zero,
-                  child: ListTile(
-                    onTap: () => showTemplateFormSheet(
-                      context,
-                      allTags: allTags,
-                      editing: t,
-                    ),
-                    leading: CircleAvatar(
-                      backgroundColor: accent.withValues(alpha: 0.15),
-                      child: Icon(
-                        TagVisuals.iconFor(tag?.icon),
-                        color: accent,
-                        size: 18,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        onTap: () => showTemplateFormSheet(
+                          context,
+                          allTags: allTags,
+                          editing: t,
+                        ),
+                        leading: CircleAvatar(
+                          backgroundColor: isUntagged
+                              ? theme.colorScheme.surfaceContainerHighest
+                              : accent.withValues(alpha: 0.15),
+                          child: Icon(
+                            isUntagged
+                                ? Icons.label_off_outlined
+                                : TagVisuals.iconFor(
+                                    tagTree.effectiveIcon(t.tagId),
+                                  ),
+                            color: accent,
+                            size: 18,
+                          ),
+                        ),
+                        title: Text(
+                          t.title,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          [
+                            ?timeLabel,
+                            if (pathLabel.isNotEmpty) pathLabel,
+                          ].join(' • '),
+                        ),
+                        trailing: IconButton(
+                          tooltip: 'Delete template',
+                          icon: Icon(
+                            Icons.delete_outline,
+                            color: theme.colorScheme.error,
+                          ),
+                          onPressed: () => _confirmDelete(context, ref, t),
+                        ),
                       ),
-                    ),
-                    title: Text(t.title),
-                    subtitle: Text(
-                      [
-                        ?timeLabel,
-                        if (pathLabel.isNotEmpty) pathLabel,
-                      ].join(' • '),
-                    ),
-                    trailing: IconButton(
-                      tooltip: 'Delete template',
-                      icon: Icon(
-                        Icons.delete_outline,
-                        color: Theme.of(context).colorScheme.error,
+                      Divider(
+                        height: 1,
+                        indent: 14,
+                        endIndent: 14,
+                        color: theme.colorScheme.outlineVariant.withValues(
+                          alpha: 0.5,
+                        ),
                       ),
-                      onPressed: () => _confirmDelete(context, ref, t),
-                    ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 2, 10, 4),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.autorenew_rounded,
+                              size: 16,
+                              color: isAutoDaily
+                                  ? theme.colorScheme.primary
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Auto-add every morning',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: isAutoDaily
+                                      ? theme.colorScheme.primary
+                                      : theme.colorScheme.onSurfaceVariant,
+                                  fontWeight: isAutoDaily
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                            ),
+                            Switch(
+                              value: isAutoDaily,
+                              onChanged: (enabled) => unawaited(
+                                ref
+                                    .read(autoTemplateIdsProvider.notifier)
+                                    .setEnabled(t.id, enabled: enabled),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 );
               },
@@ -115,7 +185,11 @@ class TemplatesScreen extends ConsumerWidget {
 
   String? _timeSummary(CardTemplate t) {
     if (t.defaultStart != null && t.defaultEnd != null) {
-      return '${t.defaultStart!.to12HourString()} – ${t.defaultEnd!.to12HourString()}';
+      final range =
+          '${t.defaultStart!.to12HourString()} – ${t.defaultEnd!.to12HourString()}';
+      final overnight =
+          t.defaultEnd!.totalMinutes < t.defaultStart!.totalMinutes;
+      return overnight ? '$range (+1d)' : range;
     }
     if (t.defaultStart != null) return t.defaultStart!.to12HourString();
     if (t.defaultEnd != null) return 'Until ${t.defaultEnd!.to12HourString()}';

@@ -256,6 +256,12 @@ class _CardFormSheetState extends ConsumerState<CardFormSheet> {
                         ),
                       ],
                     ),
+                    if (_startTime != null &&
+                        _endTime != null &&
+                        _endTime!.totalMinutes < _startTime!.totalMinutes) ...[
+                      const SizedBox(height: 8),
+                      _OvernightBadge(start: _startTime!, end: _endTime!),
+                    ],
                     const SizedBox(height: 16),
                     TextFormField(
                       controller: _noteController,
@@ -365,6 +371,57 @@ class _TimePickerField extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               onPressed: onClear,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OvernightBadge extends StatelessWidget {
+  const _OvernightBadge({required this.start, required this.end});
+
+  final ClockTime start;
+  final ClockTime end;
+
+  String _formatDuration(int mins) {
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    if (h > 0 && m > 0) return '${h}h ${m}m';
+    if (h > 0) return '${h}h';
+    return '${m}m';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final mins = ClockTime.durationMinutesBetween(start, end);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.secondary.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: theme.colorScheme.secondary.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.bedtime_outlined,
+            size: 15,
+            color: theme.colorScheme.secondary,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              'Overnight • ${_formatDuration(mins)} (ends next day)',
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: theme.colorScheme.secondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
         ],
       ),
     );

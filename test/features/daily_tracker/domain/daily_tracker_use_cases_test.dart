@@ -69,29 +69,32 @@ void main() {
       expect(created.durationMinutes, 90);
     });
 
-    test('rejects empty title, missing tag, and overnight time range', () {
-      final create = CreateCard(repo);
-      expect(
-        () => create(CardDraft(tagId: 't', cardDate: today, title: '  ')),
-        throwsA(isA<ValidationFailure>()),
-      );
-      expect(
-        () => create(CardDraft(tagId: '', cardDate: today, title: 'Read')),
-        throwsA(isA<ValidationFailure>()),
-      );
-      expect(
-        () => create(
+    test(
+      'rejects empty title and missing tag, and supports overnight cards',
+      () async {
+        final create = CreateCard(repo);
+        expect(
+          () => create(CardDraft(tagId: 't', cardDate: today, title: '  ')),
+          throwsA(isA<ValidationFailure>()),
+        );
+        expect(
+          () => create(CardDraft(tagId: '', cardDate: today, title: 'Read')),
+          throwsA(isA<ValidationFailure>()),
+        );
+
+        final sleep = await create(
           CardDraft(
-            tagId: 't',
+            tagId: 'sleep',
             cardDate: today,
-            title: 'Late study',
-            startTime: const ClockTime(hour: 23, minute: 0),
-            endTime: const ClockTime(hour: 1, minute: 0),
+            title: 'Sleeping',
+            startTime: const ClockTime(hour: 23, minute: 30),
+            endTime: const ClockTime(hour: 5, minute: 0),
           ),
-        ),
-        throwsA(isA<ValidationFailure>()),
-      );
-    });
+        );
+        expect(sleep.isOvernight, isTrue);
+        expect(sleep.durationMinutes, 330); // 5h 30m across midnight
+      },
+    );
   });
 
   group('DuplicateCard & CopyPreviousDayPlan & AddCardsFromTemplates', () {
@@ -167,7 +170,7 @@ void main() {
   });
 
   group('CreateCardTemplate', () {
-    test('validates template title and time range', () async {
+    test('validates template title and supports overnight templates', () async {
       final repo = FakeCardTemplateRepository();
       final created = await CreateCardTemplate(repo)(
         const CardTemplateDraft(
@@ -179,14 +182,19 @@ void main() {
       );
       expect(created.title, 'Breakfast');
 
+      final sleepTpl = await CreateCardTemplate(repo)(
+        const CardTemplateDraft(
+          tagId: 'sleep',
+          title: 'Night Sleep',
+          defaultStart: ClockTime(hour: 22, minute: 30),
+          defaultEnd: ClockTime(hour: 5, minute: 0),
+        ),
+      );
+      expect(sleepTpl.title, 'Night Sleep');
+
       expect(
         () => CreateCardTemplate(repo)(
-          const CardTemplateDraft(
-            tagId: 'eating',
-            title: 'Invalid',
-            defaultStart: ClockTime(hour: 22, minute: 0),
-            defaultEnd: ClockTime(hour: 6, minute: 0),
-          ),
+          const CardTemplateDraft(tagId: 'eating', title: '   '),
         ),
         throwsA(isA<ValidationFailure>()),
       );
